@@ -1,0 +1,14 @@
+# The rules of the line. A rule decides what a gate does, from facts alone: it
+# calls no model. A gate names its rule, and the rule says here which facts it
+# reads and which outcomes it can return.
+#
+# For now a rule is the decision inside an existing gate script, named by its
+# path from .github/line.
+rules:
+  pins-hold:
+    about: >-
+      Every pin runs and passes on today's code, and none is a pin that cannot
+      fail. Otherwise the pins go back to the agent while rounds remain.
+    reads: [pins, pin-report]
+    returns: [advance, return, stuck]
+    script: lib/understand_gate.py

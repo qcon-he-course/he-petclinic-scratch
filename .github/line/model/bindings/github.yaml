@@ -1,0 +1,36 @@
+# How the model maps to GitHub: Actions is the orchestrator and Issues is the
+# project tracker. The model itself names no product. Everything that is true only
+# of GitHub is here, so that another orchestrator needs another file like this one
+# and no change to the stages.
+orchestrator: github-actions
+tracker: github-issues
+
+# The script that starts every agent. It decides what an agent of each vendor may
+# do, so what the model says an agent runs is checked against this script.
+starter: lib/agent.sh
+
+vendors:
+  # Claude Code is started with no shell and no way to write: it reads files and
+  # returns a result. "shown-by" is text the starter must hold for that to be true.
+  claude:
+    secret: ANTHROPIC_API_KEY
+    runs: none
+    shown-by:
+      - "--bare"
+      - '--disallowedTools "Bash" "Edit" "Write"'
+
+# The item's state is its labels. policy.json holds each label's color and words.
+labels:
+  stage: "stage:{stage}"
+  stuck: stuck
+
+# One part of a stage is one workflow. The door is the job that lets the item in:
+# it is what a part's "enters-when" becomes. Every actor and the gate is one job.
+parts:
+  understand/main:
+    workflow: line-understand.yml
+    door: door
+    jobs:
+      pin-agent: pin-agent
+      mutation-sensor: mutation-sensor
+      understand-gate: understand-gate

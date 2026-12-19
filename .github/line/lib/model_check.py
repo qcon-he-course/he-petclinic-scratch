@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""model_check: check the line's model. No model, no key, no network.
+
+  model_check.py <model dir> [--against <workflows dir>]
+
+Reads the model with lib/model_load.py, then checks that it is consistent with
+itself. With --against, it then checks the workflows that run the line against the
+model: lib/model_conform.py says how. Prints each problem on a line and exits 1 if
+there is one. Otherwise it exits 0, and what is not modelled yet is listed and is
+not a problem.
+
+Consistent means:
+
+  the line     a stage is named once; a stage file belongs to a stage the line names,
+               and a proposed stage has none; a stage names a part once
+  a part       starts on one thing, an advance from a stage the line names, an event
+               or a signal; is entered at a stage the line names
+  side by side an advance may fork to several parts, and a part may join several: a
+               fork and its join name two or more parts of their own stage, each once.
+               Parts side by side publish different facts, and none reads what another
+               of them leaves
+  several runs an actor may run a number of times, named as a place in the policy: a
+               count, or a table of counts by tier or by type that covers every one.
+               It then leaves a list, a fact marked many. An agent that runs several
+               times names one vendor, or variants, a vendor for each run
+  facts        every fact read or left is in facts.yaml, and every fact there is read
+               or left; one actor leaves a fact; a fact is left before it is read, by
+               an actor of the same part or of an earlier one; no actor reads what it
+               leaves, and no two wait for each other; nobody leaves the item
+  gates        a gate's rule is in rules.yaml, and every rule there has a gate; the
+               gate reads what its rule reads and has the outcomes its rule returns
+  outcomes     a part can advance; an advance names a stage of the line; a return
+               names an actor of its part and a round limit, which is a place in
+               policy.json that holds a whole number; an effect names a fact
+  actors       an actor is named once in its part. An agent holds a key: it says its
+               vendor, caps, tries, prompt, result schema and what it leaves, it runs
+               none or sandbox, and it writes nothing. A job calls no model: it runs
+               on the host, says what it leaves, and has nothing of an agent's.
+
+A stage the line calls built that has no stage file yet is a gap. So is a fact that
+nobody leaves while a stage before its reader is not modelled.
+"""
+import os
+import sys
+
+import model_load
+
+AGENT_NEEDS = ("vendor", "runs", "caps", "tries", "prompt", "result-schema", "leaves")
+AGENT_ONLY = ("vendor", "variants", "caps", "tries", "prompt", "result-schema")
+CAPS = ("turns", "usd", "seconds")
+WRITES = ("may-write",)
+STARTS = ("advance-from", "event", "signal")
+
+
+def listed(words):
+    """a; a and b; a, b and c."""
+    words = list(words)
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1] if words else "nothing"
+
+
+def twice(names):
+    """The names that come more than once, each once, in order."""
+    return [n for i, n in enumerate(names) if names.count(n) > 1 and names.index(n) == i]
+
+
+def in_policy(policy, place):
+    """The value at policy.a.b, or None."""
+    value = policy
+    for key in place.split(".")[1:]:
+        if not isinstance(value, dict) or key not in value:
+            return None
+        value = value[key]
+    return value
+
+
+def actor_problems(at, actor):
+    name, kind, out = actor["name"], actor["kind"], []
+    if kind == "agent":
+        out += [f"{at}: {name} is an agent and has no {k}" for k in AGENT_NEEDS
+                if k not in actor and not (k == "vendor" and "variants" in actor)]
+        if "vendor" in actor and "variants" in actor:
+            out.append(f"{at}: {name} names a vendor and variants; it names one or the other")
+        if "variants" in actor and "times" not in actor:
+            out.append(f"{at}: {name} has variants and runs once; variants are for an actor with times")
+        out += [f"{at}: {name} has no cap on {k}" for k in CAPS if "caps" in actor and k not in actor["caps"]]
+        if actor.get("runs") == "host":
+            out.append(f"{at}: {name} is an agent and holds a key, so it runs none or sandbox; it says host")
+        out += [f"{at}: {name} is an agent and writes nothing; it has {k}" for k in WRITES if k in actor]
+    elif kind == "job":
+        out += [f"{at}: {name} is a job and has no {k}" for k in ("runs", "leaves") if k not in actor]
+        out += [f"{at}: {name} is a job and calls no model; it has {k}" for k in AGENT_ONLY + WRITES if k in actor]
+        if actor.get("runs", "host") != "host":
+            out.append(f"{at}: {name} is a job, and a job runs on the host; it says {actor['runs']}")
+    return out
+
+
+def whole(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def times_problems(at, actor, policy):
+    """How often an actor runs: a place in the policy that holds a count, or a table of counts by tier or by type."""
+    place = actor["times"]
+    the = f"{at}: {actor['name']} runs {place} times"
+    if not place.startswith("policy."):
+        return [f"{the}; name a place in the policy, as policy.review.reviewers"]
+    value = in_policy(policy, place)
+    if value is None:
+        return [f"{the}, which policy.json does not have"]
+    if not isinstance(value, dict):
+        return [] if whole(value) else [f"{the}, which is not a whole number of 0 or more in policy.json"]
+    by, counts = value.get("by"), {k: v for k, v in value.items() if k != "by"}
+    if by is None:
+        return [f'{the}, a table with no "by" to say which field of the item picks the count']
+    if by not in ("tier", "type"):
+        return [f"{the}, a table by {by}; a count is picked by tier or by type"]
+    known = policy.get(by + "s")
+    if not known:
+        return [f"{the}, a table by {by}, and policy.json names no {by}s"]
+    out = [f"{the}, a table with no count for the {by} {k}" for k in known if k not in counts]
+    out += [f"{the}, a table with a count for {k}, which is no {by} in policy.json" for k in counts if k not in known]
+    out += [f"{the}, a table whose count for {k} is not a whole number of 0 or more"
+            for k, v in counts.items() if k in known and not whole(v)]
+    if not out and not any(counts.values()):
+        out.append(f"{the}, a table that is 0 for every {by}, so it never runs")
+    return out
+
+
+def several(value):
+    """The parts a fork or a join names, when it names a list."""
+    return list(dict.fromkeys(value)) if isinstance(value, list) else []
+
+
+def circles(actors, leaver):
+    """Groups of actors of one part that wait for each other: each reads what another of the group leaves."""
+    waits = {a["name"]: {leaver[f] for f in a.get("reads", []) if f in leaver and leaver[f] != a["name"]} for a in actors}
+    out, done = [], set()
+    for start in waits:
+        path = [start]
+
+        def walk(name):
+            for other in sorted(waits.get(name, ())):
+                if other == start:
+                    return True
+                if other not in path:
+                    path.append(other)
+                    if walk(other):
+                        return True
+                    path.pop()
+            return False
+
+        if start not in done and walk(start):
+            done.update(path)
+            out.append(sorted(path))
+    return out
+
+
+def consistency(model):
+    """(problems, gaps) of a model that model_load.load_model read."""
+    line, facts, rules = model["line"], model["facts"]["facts"], model["rules"]["rules"]
+    stages, policy = model["stages"], model["policy"]
+    problems, gaps = [], []
+    names = [s["name"] for s in line["stages"]]
+    proposed = {s["name"] for s in line["stages"] if s.get("proposed")}
+
+    # The line and its stage files
+    problems += [f"line.yaml: the stage {n} is named twice" for n in twice(names)]
+    for name in stages:
+        if name not in names:
+            problems.append(f"stages/{name}.yaml: line.yaml names no stage {name}")
+        elif name in proposed:
+            problems.append(f"line.yaml: {name} is marked proposed and has a stage file")
+    missing = [n for n in names if n not in proposed and n not in stages]
+    gaps += [f"{n} is built and has no stage file yet" for n in missing]
+
+    # The parts in the order the line runs them, and who leaves each fact
+    parts = [(n, p) for n in dict.fromkeys(names) if n in stages for p in stages[n]["parts"]]
+    parts += [(n, p) for n in stages if n not in names for p in stages[n]["parts"]]
+    left, used_facts, used_rules = {}, set(), set()
+    for index, (stage, part) in enumerate(parts):
+        for actor in part["actors"]:
+            fact = actor.get("leaves")
+            if fact is not None:
+                left.setdefault(fact, []).append((actor["name"], f"{stage}/{part['part']}", index))
+    for fact, by in left.items():
+        if len(by) > 1 and fact != "item":
+            problems.append(f"the fact {fact} is left twice: " + " and ".join(f"by {a} ({w})" for a, w, _ in by))
+
+    for stage in stages:
+        problems += [f"{stage}: two parts are named {n}" for n in twice([p["part"] for p in stages[stage]["parts"]])]
+
+    # Parts that run side by side: the parts a fork goes to, and the parts a join waits for
+    known = {f"{n}/{p['part']}" for n, p in parts}
+    groups = []
+    for stage, part in parts:
+        named = [several(part["starts-on"].get("advance-from"))]
+        named += [several(o.get("to")) for o in part["gate"]["outcomes"].values() if o["kind"] == "advance"]
+        groups += [g for g in ([r for r in group if r in known] for group in named) if len(g) > 1 and g not in groups]
+    beside = {}
+    for group in groups:
+        for ref in group:
+            beside.setdefault(ref, set()).update(r for r in group if r != ref)
+
+    def part_missing(ref):
+        """A reference stage/part to a modelled stage that has no such part."""
+        stage_of, _, part_of = ref.partition("/")
+        return bool(part_of) and stage_of in stages and ref not in known
+
+    for index, (stage, part) in enumerate(parts):
+        at = f"{stage}/{part['part']}"
+        actors, gate = part["actors"], part["gate"]
+        here = {a["name"] for a in actors}
+
+        # How the part starts
+        starts = [k for k in STARTS if k in part["starts-on"]]
+        if len(starts) != 1:
+            problems.append(f"{at}: starts on nothing" if not starts
+                            else f"{at}: starts on {listed(starts)}; a part starts on one thing")
+        source = part["starts-on"].get("advance-from")
+        if isinstance(source, list):
+            if len(source) < 2:
+                problems.append(f"{at}: joins one part; name it without a list")
+            problems += [f"{at}: joins {r} twice" for r in twice(source)]
+            for ref in several(source):
+                if "/" not in ref:
+                    problems.append(f"{at}: joins {ref}, which is a stage; a join names parts of its own stage")
+                elif ref.split("/")[0] != stage:
+                    problems.append(f"{at}: joins {ref}, which is in another stage; a fork and its join sit in one stage")
+                elif part_missing(ref):
+                    problems.append(f"{at}: starts on an advance from {ref}, and {stage} has no such part")
+        elif source is not None and source.split("/")[0] not in names:
+            problems.append(f"{at}: starts on an advance from {source}, and line.yaml names no such stage")
+        elif source is not None and part_missing(source):
+            problems.append(f"{at}: starts on an advance from {source}, and {source.split('/')[0]} has no such part")
+        if part["enters-when"]["stage"] not in names:
+            problems.append(f"{at}: is entered at the stage {part['enters-when']['stage']}, and line.yaml names no such stage")
+
+        # Actors
+        problems += [f"{at}: two actors are named {n}" for n in twice([a["name"] for a in actors])]
+        for actor in actors:
+            problems += actor_problems(at, actor)
+            if "times" in actor:
+                problems += times_problems(at, actor, policy)
+
+        # Facts: left, then read
+        before = [n for n in names[:names.index(stage)] if n in missing] if stage in names else []
+        leaver = {f: by[0][0] for f, by in left.items() if any(i == index for _, _, i in by)}
+        for actor in actors:
+            fact = actor.get("leaves")
+            if fact == "item":
+                problems.append(f"{at}: {actor['name']} leaves item, and no actor leaves the item")
+            elif fact is not None and fact not in facts:
+                problems.append(f"{at}: {actor['name']} leaves {fact}, and facts.yaml has no such fact")
+            elif fact is not None and "times" in actor and not facts[fact].get("many"):
+                problems.append(f"{at}: {actor['name']} runs a number of times and leaves {fact}, "
+                                "which facts.yaml does not mark as many")
+            elif fact is not None and "times" not in actor and facts[fact].get("many"):
+                problems.append(f"{at}: {actor['name']} runs once and leaves {fact}, which facts.yaml marks as many")
+            used_facts.add(fact)
+        readers = [(a["name"], a.get("reads", [])) for a in actors] + [(gate["name"], gate["reads"])]
+        for reader, reads in readers:
+            for fact in reads:
+                used_facts.add(fact)
+                by = left.get(fact, [])
+                if fact not in facts:
+                    problems.append(f"{at}: {reader} reads {fact}, and facts.yaml has no such fact")
+                elif fact == "item":
+                    continue
+                elif any(a == reader and i == index for a, _, i in by):
+                    problems.append(f"{at}: {reader} reads {fact}, which it leaves itself")
+                elif by and by[0][1] in beside.get(at, ()):
+                    problems.append(f"{at}: {reader} reads {fact}, which {by[0][0]} leaves in {by[0][1]}, "
+                                    "and the two parts run side by side")
+                elif not by and before:
+                    gaps.append(f"{at}: {reader} reads {fact}, which no actor leaves yet; "
+                                f"{listed(before)} {'is' if len(before) == 1 else 'are'} not modelled")
+                elif not by:
+                    problems.append(f"{at}: {reader} reads {fact}, which no actor leaves")
+                elif all(i > index for _, _, i in by):
+                    problems.append(f"{at}: {reader} reads {fact}, which is left later, by {by[0][0]} ({by[0][1]})")
+        for group in circles(actors, leaver):
+            problems.append(f"{at}: {group[0]} and {group[1]} each wait for what the other leaves" if len(group) == 2
+                            else f"{at}: {listed(group)} wait for each other in a circle")
+
+        # The gate and its rule
+        rule = rules.get(gate["rule"])
+        used_rules.add(gate["rule"])
+        outcomes = gate["outcomes"]
+        if rule is None:
+            problems.append(f"{at}: {gate['name']} uses the rule {gate['rule']}, and rules.yaml has no such rule")
+        else:
+            if set(gate["reads"]) != set(rule["reads"]):
+                problems.append(f"{at}: {gate['name']} reads {listed(gate['reads'])}, "
+                                f"and its rule {gate['rule']} reads {listed(rule['reads'])}")
+            if set(outcomes) != set(rule["returns"]):
+                problems.append(f"{at}: {gate['name']} has the outcomes {listed(outcomes)}, "
+                                f"and its rule {gate['rule']} returns {listed(rule['returns'])}")
+
+        # Outcomes
+        if not any(o["kind"] == "advance" for o in outcomes.values()):
+            problems.append(f"{at}: no outcome of {gate['name']} advances the item")
+        for name, outcome in outcomes.items():
+            the = f"{at}: the outcome {name}"
+            to = outcome.get("to")
+            if outcome["kind"] == "advance":
+                if to is None:
+                    problems.append(f"{the} advances the item and does not say where to")
+                elif isinstance(to, list):
+                    if len(to) < 2:
+                        problems.append(f"{the} forks to one part; name it without a list")
+                    problems += [f"{the} forks to {r} twice" for r in twice(to)]
+                    for ref in several(to):
+                        if "/" not in ref:
+                            problems.append(f"{the} forks to {ref}, which is a stage; a fork names parts of its own stage")
+                        elif ref.split("/")[0] != stage:
+                            problems.append(f"{the} forks to {ref}, which is in another stage; a fork and its join sit in one stage")
+                        elif part_missing(ref):
+                            problems.append(f"{the} goes to {ref}, and {stage} has no such part")
+                elif to.split("/")[0] not in names:
+                    problems.append(f"{the} goes to {to}, and line.yaml names no such stage")
+                elif part_missing(to):
+                    problems.append(f"{the} goes to {to}, and {to.split('/')[0]} has no such part")
+            elif outcome["kind"] == "return":
+                if to is None:
+                    problems.append(f"{the} returns the work and does not say to whom")
+                elif isinstance(to, list):
+                    problems.append(f"{the} goes back to {listed(to)}; a return names one actor")
+                elif to not in here:
+                    problems.append(f"{the} goes back to {to}, which is no actor of this part")
+                limit = outcome.get("max-rounds")
+                if limit is None:
+                    problems.append(f"{the} has no round limit")
+                elif not limit.startswith("policy."):
+                    problems.append(f"{the} has the round limit {limit}; name a place in the policy, as policy.understand.max-rounds")
+                else:
+                    value = in_policy(policy, limit)
+                    if value is None:
+                        problems.append(f"{the} has the round limit {limit}, which policy.json does not have")
+                    elif not isinstance(value, int) or isinstance(value, bool):
+                        problems.append(f"{the} has the round limit {limit}, which is not a whole number in policy.json")
+            for effect in outcome.get("effects", []):
+                if "publish" in effect:
+                    used_facts.add(effect["publish"])
+                    if effect["publish"] not in facts:
+                        problems.append(f"{the} publishes {effect['publish']}, and facts.yaml has no such fact")
+                if "file-items" in effect:
+                    fact = effect["file-items"].split(".")[0]
+                    used_facts.add(fact)
+                    if fact not in facts:
+                        problems.append(f"{the} files items from {effect['file-items']}, and facts.yaml has no fact {fact}")
+
+    # Parts side by side push to one branch, so they publish different facts
+    published = {f"{n}/{p['part']}": {e["publish"] for o in p["gate"]["outcomes"].values()
+                                      for e in o.get("effects", []) if "publish" in e} for n, p in parts}
+    for group in groups:
+        for i, first in enumerate(group):
+            for second in group[i + 1:]:
+                for fact in sorted(published[first] & published[second]):
+                    said = f"{first} and {second} run side by side and both publish {fact}"
+                    if said not in problems:
+                        problems.append(said)
+
+    problems += [f"facts.yaml: no actor or gate reads or leaves the fact {f}" for f in facts if f not in used_facts and f != "item"]
+    problems += [f"rules.yaml: no gate uses the rule {r}" for r in rules if r not in used_rules]
+    return problems, gaps
+
+
+def count(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def main(argv):
+    if len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--against"):
+        print("usage: model_check.py <model dir> [--against <workflows dir>]", file=sys.stderr)
+        return 2
+    model, problems = model_load.load_model(argv[0])
+    gaps = []
+    if not problems:
+        problems, gaps = consistency(model)
+    if problems:
+        print("\n".join(problems))
+        return 1
+    stages = model["stages"].values()
+    actors = sum(len(p["actors"]) for s in stages for p in s["parts"])
+    print(f"The model is consistent: {count(len(model['stages']), 'stage')}, {count(actors, 'actor')}, "
+          f"{count(len(model['facts']['facts']), 'fact')}, {count(len(model['rules']['rules']), 'rule')}.")
+    if len(argv) == 3:
+        import model_conform
+        if "github" not in model["bindings"]:
+            problems = ["bindings/github.yaml: no such file"]
+        else:
+            workflows, problems = model_conform.read_workflows(argv[2])
+        if not problems:
+            problems, more = model_conform.conformance(model, workflows, os.path.dirname(os.path.abspath(argv[0])))
+            gaps += more
+        if problems:
+            print("\n".join(problems))
+            return 1
+        bound = model["bindings"]["github"]["parts"].values()
+        files = {b["workflow"] for b in bound}
+        jobs = sum(len(workflows[f]["jobs"]) for f in files)
+        print(f"The workflows conform: {count(len(bound), 'part')} bound to {count(len(files), 'workflow')}, {count(jobs, 'job')}.")
+    if gaps:
+        print("Not modelled yet:")
+        print("\n".join("  " + g for g in gaps))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

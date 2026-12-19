@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A binding file of the line's model",
+  "type": "object",
+  "required": [
+    "orchestrator",
+    "tracker",
+    "starter",
+    "vendors",
+    "labels",
+    "parts"
+  ],
+  "properties": {
+    "orchestrator": {
+      "type": "string"
+    },
+    "tracker": {
+      "type": "string"
+    },
+    "starter": {
+      "type": "string"
+    },
+    "vendors": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "secret",
+          "runs",
+          "shown-by"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "string",
+            "enum": [
+              "none",
+              "sandbox"
+            ]
+          },
+          "shown-by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "labels": {
+      "type": "object",
+      "required": [
+        "stage",
+        "stuck"
+      ],
+      "properties": {
+        "stage": {
+          "type": "string"
+        },
+        "stuck": {
+          "type": "string"
+        }
+      }
+    },
+    "parts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "workflow",
+          "jobs"
+        ],
+        "properties": {
+          "workflow": {
+            "type": "string"
+          },
+          "door": {
+            "type": "string"
+          },
+          "jobs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

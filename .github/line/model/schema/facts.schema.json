@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A facts file of the line's model",
+  "type": "object",
+  "required": [
+    "facts"
+  ],
+  "properties": {
+    "facts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "about"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "many": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

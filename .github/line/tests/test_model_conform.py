@@ -375,6 +375,31 @@ class Conformance(unittest.TestCase):
         self.assertEqual(self.problems(), [
             "bindings/github.yaml: shape/decide binds owner-session to a job, and an assistant runs in no workflow"])
 
+    def as_a_person(self):
+        self.session["kind"] = "person"
+        del self.session["skill"], self.session["may-write"]
+
+    def test_a_person_is_bound_to_no_job_and_their_part_starts_on_their_signal(self):
+        self.as_a_person()
+        self.assertEqual(self.problems(), [])
+        self.binding["parts"]["shape/decide"]["jobs"]["owner-session"] = "commit-check"
+        self.assertEqual(self.problems(), [
+            "bindings/github.yaml: shape/decide binds owner-session to a job, and a person runs in no workflow"])
+
+    def test_a_person_needs_no_session_starter(self):
+        self.as_a_person()
+        del self.binding["session-starter"]
+        self.assertEqual(self.problems(), [
+            "bindings/github.yaml: names no session starter, and shape/refine has the assistant owner-session"])
+
+    def test_a_return_to_a_person_who_handed_over_needs_no_label(self):
+        self.as_a_person()
+        self.session["for"] = "requester"
+        self.model["item"]["signals"]["answered"]["by"] = "requester"
+        self.decide["gate"]["outcomes"]["refused"]["to"] = "requester"
+        del self.labels["returned"]
+        self.assertEqual(self.problems(), ["policy.json: no label returned, and intake/main returns the item to a person"])
+
     def test_the_gate_of_an_attended_part_runs_the_script_of_the_rule(self):
         step = next(s for s in self.workflows[S]["jobs"]["commit-check"]["steps"] if "shape_answered.py" in s.get("run", ""))
         step["run"] = step["run"].replace("shape_answered.py", "other.py")

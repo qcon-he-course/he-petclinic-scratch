@@ -144,6 +144,13 @@ class EffectsTheModelExpects(unittest.TestCase):
         self.assertEqual(self.expected("spec-holds", "returned"), {"add": [], "one-of": [], "remove": ["ready"], "assign": False})
         self.assertEqual(self.expected("decisions-hold", "refused"), {"add": [], "one-of": [], "remove": ["answered"], "assign": False})
 
+    def test_a_return_to_a_person_who_handed_over_by_hand_takes_their_signal_back_too(self):
+        person = self.model["stages"]["shape"]["parts"][0]["actors"][0]
+        person["kind"] = "person"
+        del person["skill"], person["may-write"]
+        self.assertEqual(self.expected("decisions-hold", "refused"), {"add": [], "one-of": [], "remove": ["answered"], "assign": False})
+        self.assertEqual(self.expected("decisions-hold", "accepted"), {"add": [], "one-of": [], "remove": [], "assign": False})
+
     def test_a_mark_that_is_the_signals_own_label_is_already_set(self):
         self.assertEqual(self.expected("decisions-hold", "accepted"), {"add": [], "one-of": [], "remove": [], "assign": False})
 

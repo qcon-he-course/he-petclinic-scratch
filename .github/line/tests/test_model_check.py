@@ -416,7 +416,7 @@ class Attended(unittest.TestCase):
         self.session["hands-over-on"] = "done"
         self.assertEqual(self.problems(), [
             "shape/decide: owner-session hands over on the signal done, and item.yaml has no such signal",
-            "shape/draft: the outcome parked resumes at shape/decide, where no assistant hands over on the signal answered"])
+            "shape/draft: the outcome parked resumes at shape/decide, where nobody hands over on the signal answered"])
 
     def test_the_person_an_assistant_acts_for_gives_its_signal(self):
         self.answered["by"] = "requester"
@@ -435,8 +435,9 @@ class Attended(unittest.TestCase):
         for key, value in (("for", "owner"), ("skill", "shape/refine-item"), ("hands-over-on", "answered")):
             agent[key] = sensor[key] = value
             problems = self.problems()
-            self.assertIn(f"understand/main: pin-agent is an agent; only an assistant has {key}", problems)
-            self.assertIn(f"understand/main: mutation-sensor is a job; only an assistant has {key}", problems)
+            only = "only an assistant has skill" if key == "skill" else f"only a person or an assistant has {key}"
+            self.assertIn(f"understand/main: pin-agent is an agent; {only}", problems)
+            self.assertIn(f"understand/main: mutation-sensor is a job; {only}", problems)
             del agent[key], sensor[key]
 
     def test_a_refused_signal_goes_back_to_the_person_with_no_round_limit(self):
@@ -456,6 +457,57 @@ class Attended(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(gaps, ["shape is modelled in part: its stage file says partial",
                                 "shape/decide: starts on an advance from shape/before, a part that is not modelled yet"])
+
+
+class Person(unittest.TestCase):
+    """A person who leaves a fact with no assistant: a reviewer or an approver, say. No stage of
+    this repository has one yet, so the tests turn the owner's session of Shape's first part into
+    a person acting by hand."""
+
+    def setUp(self):
+        model, problems = model_load.load_model(MODEL)
+        self.assertEqual(problems, [])
+        self.model = copy.deepcopy(model)
+        self.person = self.model["stages"]["shape"]["parts"][0]["actors"][0]
+        self.person["kind"] = "person"
+        del self.person["skill"], self.person["may-write"]
+        self.rules = self.model["rules"]["rules"]
+
+    def problems(self):
+        return model_check.consistency(self.model)[0]
+
+    def test_a_person_may_leave_a_fact_and_hand_it_over_on_a_signal(self):
+        self.assertEqual({k: self.person[k] for k in ("kind", "for", "leaves", "hands-over-on")},
+                         {"kind": "person", "for": "owner", "leaves": "decisions", "hands-over-on": "answered"})
+        self.assertEqual(self.problems(), [])
+
+    def test_a_person_says_the_role_what_they_leave_and_their_signal(self):
+        for key in ("for", "leaves", "hands-over-on"):
+            kept = self.person.pop(key)
+            self.assertIn(f"shape/decide: owner-session is a person and has no {key}", self.problems())
+            self.person[key] = kept
+
+    def test_a_person_acts_by_hand(self):
+        for key, value in (("vendor", "claude"), ("caps", {"turns": 1}), ("tries", 2), ("prompt", "x.md"), ("result-schema", "x.json"),
+                           ("runs", "host"), ("times", "policy.shape.max-rounds"), ("skill", "shape/refine-item"), ("may-write", ["x"])):
+            self.person[key] = value
+            self.assertIn(f"shape/decide: owner-session is a person and acts by hand; it has {key}", self.problems())
+            del self.person[key]
+
+    def test_a_person_acts_in_a_role_and_gives_the_signal_themselves(self):
+        self.person["for"] = "manager"
+        self.assertIn("shape/decide: owner-session acts for manager, which is no role of the item or the policy", self.problems())
+        self.person["for"] = "requester"
+        self.assertEqual(self.problems(), ["shape/decide: owner-session acts for requester, and the signal answered is given by owner"])
+
+    def test_a_person_runs_no_session_so_the_rule_needs_no_script_for_one(self):
+        del self.rules["decisions-hold"]["in-session"]
+        self.assertEqual(self.problems(), [])
+
+    def test_a_call_may_resume_where_a_person_hands_over(self):
+        parked = self.model["stages"]["shape"]["parts"][1]["gate"]["outcomes"]["parked"]
+        self.assertEqual(parked["resume"], {"signal": "answered", "at": "shape/decide"})
+        self.assertEqual(self.problems(), [])
 
 
 class Drafted(unittest.TestCase):
@@ -513,7 +565,7 @@ class Drafted(unittest.TestCase):
     def test_a_call_resumes_at_a_part_where_an_assistant_hands_over_on_the_signal(self):
         self.parked["resume"]["at"] = "shape/draft"
         self.assertEqual(self.problems(), [
-            "shape/draft: the outcome parked resumes at shape/draft, where no assistant hands over on the signal answered"])
+            "shape/draft: the outcome parked resumes at shape/draft, where nobody hands over on the signal answered"])
 
     def test_the_part_a_call_resumes_at_sends_the_item_back(self):
         self.decide["gate"]["outcomes"]["accepted"]["to"] = "shape/refine"

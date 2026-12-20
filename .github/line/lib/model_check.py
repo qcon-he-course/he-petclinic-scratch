@@ -21,8 +21,8 @@ Consistent means:
                and none otherwise
   people       a return goes to an actor of its part, with a round limit, or to a role.
                A call names a role and the signal that resumes the item, one way: into
-               an outcome of its gate that advances, or at a part where an assistant
-               hands over on that signal and whose gate sends the item back. The role
+               an outcome of its gate that advances, or at a part where a person or
+               an assistant hands over on that signal and whose gate sends the item back. The role
                called is the role that may give the signal. A
                role is the item's, the policy's, or a place in the policy picked by the
                item's type. Every signal has a rule that accepts it, which returns
@@ -60,7 +60,10 @@ Consistent means:
                says the role it acts for, its skill, the paths it may write, what it
                leaves and the signal it hands over on, and has nothing of an agent's.
                The role it acts for gives that signal, and the rule that accepts the
-               signal names a script for the session, so the check runs in both places
+               signal names a script for the session, so the check runs in both places.
+               A person may also leave a fact by hand, with no assistant: they say
+               their role, what they leave and the signal they hand over on, give that
+               signal themselves, and have nothing of an agent's or an assistant's
 
 A stage the line calls built that has no stage file yet is a gap. So is a fact that
 nobody leaves while a stage before its reader is not modelled, a stage file that says
@@ -77,6 +80,7 @@ AGENT_ONLY = ("vendor", "variants", "caps", "tries", "prompt", "result-schema")
 WRITES = ("may-write",)
 ASSISTANT_NEEDS = ("for", "skill", "may-write", "leaves", "hands-over-on")
 ASSISTANT_ONLY = ("for", "skill", "hands-over-on")
+PERSON_NEEDS = ("for", "leaves", "hands-over-on")
 STARTS = ("advance-from", "event", "signal")
 
 
@@ -136,8 +140,13 @@ def actor_problems(at, actor):
             out.append(f"{at}: {name} is an assistant and names no path it may write")
         out += [f"{at}: {name} is an assistant, on its person's computer with their own key; it has {k}"
                 for k in AGENT_ONLY + ("runs", "times") if k in actor]
+    elif kind == "person":
+        out += [f"{at}: {name} is a person and has no {k}" for k in PERSON_NEEDS if k not in actor]
+        out += [f"{at}: {name} is a person and acts by hand; it has {k}"
+                for k in AGENT_ONLY + ("runs", "times", "skill") + WRITES if k in actor]
     if kind in ("agent", "job"):
-        out += [f"{at}: {name} is {'an agent' if kind == 'agent' else 'a job'}; only an assistant has {k}"
+        out += [f"{at}: {name} is {'an agent' if kind == 'agent' else 'a job'}; "
+                + ("only an assistant has skill" if k == "skill" else f"only a person or an assistant has {k}")
                 for k in ASSISTANT_ONLY if k in actor]
     return out
 
@@ -373,7 +382,7 @@ def consistency(model):
                 elif other["kind"] != "job":
                     problems.append(f"{at}: {actor['name']} runs only when {need} passed, and {need} is "
                                     f"{'a person' if other['kind'] == 'person' else 'an ' + other['kind']}; a check is a job")
-            if actor["kind"] == "assistant":
+            if actor["kind"] in ("assistant", "person"):
                 who, signal = actor.get("for"), actor.get("hands-over-on")
                 if who is not None:
                     problems += [f"{at}: {actor['name']} acts for {reason}" for reason in role_problems(who, item, policy)]
@@ -385,7 +394,7 @@ def consistency(model):
                     else:
                         if who is not None and given["by"] != who:
                             problems.append(f"{at}: {actor['name']} acts for {who}, and the signal {signal} is given by {given['by']}")
-                        if given["check"] in rules and "in-session" not in rules[given["check"]]:
+                        if actor["kind"] == "assistant" and given["check"] in rules and "in-session" not in rules[given["check"]]:
                             problems.append(f"{at}: {actor['name']} hands over on the signal {signal}, and the rule "
                                             f"{given['check']} that accepts it names no script for the session")
 
@@ -527,8 +536,8 @@ def consistency(model):
                             absent(where, f"{the} resumes at {where}")
                         else:
                             problems.append(f"{the} resumes at {where}, which is no part of a stage the model describes")
-                    elif not any(a["kind"] == "assistant" and a.get("hands-over-on") == signal for a in target["actors"]):
-                        problems.append(f"{the} resumes at {where}, where no assistant hands over on the signal {signal}")
+                    elif not any(a["kind"] in ("assistant", "person") and a.get("hands-over-on") == signal for a in target["actors"]):
+                        problems.append(f"{the} resumes at {where}, where nobody hands over on the signal {signal}")
                     elif not any(o["kind"] == "advance" and at in ([o.get("to")] if isinstance(o.get("to"), str) else o.get("to") or [])
                                  for o in target["gate"]["outcomes"].values()):
                         problems.append(f"{the} resumes at {where}, and no outcome of {target['gate']['name']} "

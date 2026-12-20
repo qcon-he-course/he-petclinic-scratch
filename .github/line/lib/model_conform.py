@@ -28,8 +28,9 @@ This check reads the workflows and says where they do something else:
                of the rule that accepts the signal. A call that resumes at another part
                is taken there
   sessions     an assistant runs in no workflow, so it has no job, and no other workflow
-               starts its part: the workflow starts on the signal it hands over on. Its
-               skill exists. The binding names what starts a session, and that script
+               starts its part: the workflow starts on the signal it hands over on. The
+               same holds for a person who hands over by hand. An assistant's skill
+               exists. The binding names what starts a session, and that script
                holds the skill's name and the script the session runs for the rule
   agents       the job starts the prompt and the vendor the model names, with the caps
                and the tries the model names; the prompt and the result schema exist.
@@ -129,7 +130,7 @@ def effects_expected(model, rule, outcome):
         if o is None:
             return None
         handed = {a["for"]: a["hands-over-on"] for a in part["actors"]
-                  if a["kind"] == "assistant" and "for" in a and "hands-over-on" in a}
+                  if a["kind"] in ("assistant", "person") and "for" in a and "hands-over-on" in a}
         taken = {of("signal", s) for s in list(handed.values()) + [part["starts-on"].get("signal")] if s}
         add, one_of, remove, to = [], [], [], o.get("to")
         if o["kind"] == "advance":
@@ -244,7 +245,8 @@ def conformance(model, workflows, line_dir):
         actors, gate = part["actors"], part["gate"]
         elements = {a["name"]: a for a in actors if a["kind"] in ("agent", "job")}
         assistants = [a for a in actors if a["kind"] == "assistant"]
-        attended = {a["name"] for a in assistants}
+        handing = [a for a in actors if a["kind"] in ("assistant", "person")]
+        attended = {a["name"]: "an assistant" if a["kind"] == "assistant" else "a person" for a in handing}
         kinds = {**{n: a["kind"] for n, a in elements.items()}, gate["name"]: "gate"}
 
         # What is bound to what
@@ -260,14 +262,14 @@ def conformance(model, workflows, line_dir):
                 bound_problems.append(f"{B}: {at} binds {element} to the job {job}, and {name} has no such job")
             else:
                 job_of[element] = job
-        bound_problems += [f"{B}: {at} binds {e} to a job, and an assistant runs in no workflow" if e in attended
+        bound_problems += [f"{B}: {at} binds {e} to a job, and {attended[e]} runs in no workflow" if e in attended
                            else f"{B}: {at} binds {e}, and the part has no actor or gate of that name"
                            for e in bound["jobs"] if e not in kinds]
         if session is None:
             bound_problems += [f"{B}: names no session starter, and {at} has the assistant {a['name']}" for a in assistants]
         taken = [o["resume"]["signal"] for o in gate["outcomes"].values()
                  if o["kind"] == "call" and "resume" in o and "at" not in o["resume"]]
-        taken += [a["hands-over-on"] for a in assistants if "hands-over-on" in a]
+        taken += [a["hands-over-on"] for a in handing if "hands-over-on" in a]
         taken = list(dict.fromkeys(taken + [s for s in [part["starts-on"].get("signal")] if s]))
         job_of_signal = {}
         for signal in taken:
@@ -297,7 +299,7 @@ def conformance(model, workflows, line_dir):
             starts += [f"{name}: does not start on {triggers['signal']['on-event']} {triggers['signal']['activity']}, "
                        f"and {at} takes the signal {signal}" for signal in taken]
         # An attended part waits for its person: the workflow starts on their signal.
-        if source is not None and not assistants and triggers["advance"] not in on:
+        if source is not None and not handing and triggers["advance"] not in on:
             starts.append(f"{name}: cannot be started by another workflow, and {at} starts on an advance from "
                           + listed(source if isinstance(source, list) else [source]))
         unbound += [f"{name}: the job {j} is bound to nothing in the model" for j in jobs if j not in claimed]
@@ -356,7 +358,7 @@ def conformance(model, workflows, line_dir):
                     order.append(f"{name}: {job_of[reader]} reads {fact} and does not wait for {job_of[by]}")
 
         # A job that reads what a session hands over waits for the signal's job, on its result
-        for assistant in assistants:
+        for assistant in handing:
             signal, fact = assistant.get("hands-over-on"), assistant.get("leaves")
             taker = job_of_signal.get(signal)
             for reader, reads in readers:
@@ -473,7 +475,7 @@ def conformance(model, workflows, line_dir):
             if outcome["kind"] == "stuck" and labelled["stuck"] not in have:
                 labels.append(f"policy.json: no label {labelled['stuck']}, and {at} has an outcome of the kind stuck")
             if outcome["kind"] == "return" and isinstance(to, str) and to not in {a["name"] for a in actors} \
-                    and to not in {a.get("for") for a in assistants} and labelled["return"] not in have:
+                    and to not in {a.get("for") for a in handing} and labelled["return"] not in have:
                 labels.append(f"policy.json: no label {labelled['return']}, and {at} returns the item to a person")
             if outcome["kind"] == "call" and "role" in outcome:
                 for role in roles_of(outcome["role"], policy):

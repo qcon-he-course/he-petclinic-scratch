@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A binding file of the line's model",
+  "type": "object",
+  "required": [
+    "orchestrator",
+    "tracker",
+    "starter",
+    "vendors",
+    "triggers",
+    "labels",
+    "parts"
+  ],
+  "properties": {
+    "orchestrator": {
+      "type": "string"
+    },
+    "tracker": {
+      "type": "string"
+    },
+    "starter": {
+      "type": "string"
+    },
+    "vendors": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "secret",
+          "runs",
+          "shown-by",
+          "caps"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "string",
+            "enum": [
+              "none",
+              "sandbox"
+            ]
+          },
+          "shown-by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "caps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "turns",
+                "usd",
+                "seconds"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "triggers": {
+      "type": "object",
+      "required": [
+        "event",
+        "signal",
+        "advance"
+      ],
+      "properties": {
+        "event": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "on-event",
+              "activity"
+            ],
+            "properties": {
+              "on-event": {
+                "type": "string"
+              },
+              "activity": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "signal": {
+          "type": "object",
+          "required": [
+            "on-event",
+            "activity"
+          ],
+          "properties": {
+            "on-event": {
+              "type": "string"
+            },
+            "activity": {
+              "type": "string"
+            }
+          }
+        },
+        "advance": {
+          "type": "string"
+        }
+      }
+    },
+    "labels": {
+      "type": "object",
+      "required": [
+        "stage",
+        "stuck",
+        "call",
+        "return",
+        "signal",
+        "mark"
+      ],
+      "properties": {
+        "stage": {
+          "type": "string"
+        },
+        "stuck": {
+          "type": "string"
+        },
+        "call": {
+          "type": "string"
+        },
+        "return": {
+          "type": "string"
+        },
+        "signal": {
+          "type": "string"
+        },
+        "mark": {
+          "type": "string"
+        },
+        "call-as": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "parts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "workflow",
+          "jobs"
+        ],
+        "properties": {
+          "workflow": {
+            "type": "string"
+          },
+          "door": {
+            "type": "string"
+          },
+          "jobs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "signals": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "session-starter": {
+      "type": "string"
+    }
+  }
+}

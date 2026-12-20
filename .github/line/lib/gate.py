@@ -10,14 +10,15 @@ when present, says what ran the box. RUN_ID and RUN_URL name the workflow run.
 
 The policy, in order:
   stuck      a box left no result. A missing result is a failed check: the item is
-             neither admitted nor returned, and the stage is run again.
+             neither called nor returned, and the stage is run again.
   returned   the item is not ready: more than one idea, a duplicate of another item,
              or a question only the requester can answer.
-  admitted   the narrow class policy.json names: a defect whose attached test fails as
-             claimed, with the classifier in agreement and no standing decision reversed.
   called     everything else waits for a person: the role policy.json names for the type.
 
-Writes the effects (comments, labels, assignee) for lib/apply.py and prints the outcome.
+The gate admits nothing. A person admits every item, by the label "admit", and
+lib/admit.py records them as its owner.
+
+Writes the effects (comments, labels) for lib/apply.py and prints the outcome.
 """
 import os
 import sys
@@ -87,7 +88,7 @@ def decide(item, results, whys, policy, people):
     missing = [BOX_NAMES[b].lower() for b in BOXES if b not in results]
     if missing:
         return "stuck", None, ("**Stuck.** The gate has nothing to read from: the " + ", the ".join(missing) + ". "
-                               "A missing result is a failed check, so the item is neither admitted nor returned.\n\n" + rerun)
+                               "A missing result is a failed check, so the item is neither called nor returned.\n\n" + rerun)
     agent, check, classifier = (results[b] for b in BOXES)
     not_ready = []
     if not agent["one_idea"]:
@@ -99,13 +100,8 @@ def decide(item, results, whys, policy, people):
     if not_ready:
         return "returned", None, (f"**Returned to the requester** (@{item['requester']}). The item is not ready:"
                                   + bullets(not_ready) + "\n\nEdit the item to settle these. " + rerun)
-    alone = policy["admitted-alone"]
     role = types[item["type"]]["admitted-by"]
     who = ", ".join("@" + p for p in people[role])
-    if (item["type"] == alone["type"] and check["outcome"] == alone["proof"] and classifier["agrees"]
-            and not agent["reversed_decisions"]):
-        return "admitted", role, (f"**Admitted by the gate.** The item is in the class this gate admits alone: {alone['says']}.\n\n"
-                                  f"By the policy its owner is {roles[role]} ({who}).\n\nNext: Understand.")
     facts = [f"Type: {item['type_name']}. " + ("The classifier agrees." if classifier["agrees"] else
              f"The classifier reads it as {types[classifier['type']]['name']}. To change the type, swap the item's `type:` label before you admit.")]
     n = len(agent["reversed_decisions"])
@@ -114,7 +110,7 @@ def decide(item, results, whys, policy, people):
     facts.append("Open points: " + (f"{n}, listed above." if n else "none."))
     facts.append("Proof: " + check["outcome"] + ".")
     return "called", role, (f"**Called: {roles[role]}** ({who}).\n\n"
-                            f"{types[item['type']]['name']}: outside the class this gate admits alone ({alone['says']}).\n\n"
+                            f"{types[item['type']]['name']}: a person admits every item.\n\n"
                             "For the decision:" + bullets(facts) + "\n\n"
                             "To admit the item, add the label `admit`. Whoever admits it owns it from here: "
                             "they answer questions about it, and later gates call them.")
@@ -144,9 +140,7 @@ def main(argv):
     comments.append(f"### {BOX_NAMES['admission-gate']}\n\n{words}\n\n"
                     f"{foot('Intake', 'a policy, no model', run, url)}\n{data_block(decision, 'intake', 'admission-gate', run)}")
     effects = {"comments": comments, "add": [], "remove": ["stuck", "returned", "called:product-owner", "called:tech-lead"], "assign": []}
-    if outcome == "admitted":
-        effects.update(add=["admitted", "stage:understand"], remove=effects["remove"] + ["stage:intake"], assign=people[role][:1])
-    elif outcome == "called":
+    if outcome == "called":
         effects["add"] = [f"called:{role}"]
     else:
         effects["add"] = [outcome]

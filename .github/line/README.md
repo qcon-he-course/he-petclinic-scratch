@@ -19,7 +19,7 @@ The workflow is `.github/workflows/line-intake.yml`.
 
 1. Filing the form starts the workflow. The `door` job reads the issue as an item (`lib/item.py`). Only a requester named in `people.json` starts the agents: the repository is public, and each item spends two API calls.
 2. The two agents and the check run side by side. An agent's job holds one API key and has no permission to write. Its output is a result only when `lib/check.py` accepts it: the schema, a size a person can read, and every place it cites must exist in the checkout.
-3. The gate's job holds no key. It posts each box's result on the item as a comment, then applies the policy: stuck (a box left no result), returned (not ready), admitted (the narrow class), or called (a person).
+3. The gate's job holds no key. It posts each box's result on the item as a comment, then applies the policy: stuck (a box left no result), returned (not ready), or called (a person). The gate admits nothing: a person admits every item.
 4. A person admits by adding the label `admit`. The job checks that the person holds the role that admits the item's type, assigns them as the owner and moves the item to `stage:understand`. To change the type first, swap the `type:` label.
 
 The item's state is its labels: `stage:*`, `type:*`, and one of `called:*`, `returned`, `stuck`, `admitted`. Every result comment ends with the result as data and a marker, `<!-- line:result stage=… box=… run=… -->`, so that later stages can read the item. The data also says what ran the box: the tool, the model, the turns, the cost and the seconds. A stage reads results with `read_results` in `lib/common.py`, which takes them only from comments by `github-actions[bot]`.
@@ -102,7 +102,7 @@ When `lib/check.py` refuses what an agent returned, `lib/agent.sh` hands the res
 - A duplicate returns the item to the requester and names the other item. Nothing is written to the other item.
 - One job posts for all three boxes, after they finish, so that no job holds both a key and the right to write.
 - "Anyone can ask" is narrowed to the requesters in `people.json`.
-- The class admitted alone is a confirmed defect. The slide's "inside a budget" is not modelled.
+- The gate admits nothing alone. A person admits every item, a confirmed defect too (Prem, 20 December 2026). On the slide a policy admitted a confirmed defect "inside a budget".
 - The pin-requirements agent does not write to the branch. It returns the files, a job with no key runs them, and the gate's job pushes them only when they hold. On the slide the agent writes first and the sensor runs after.
 - A suspect pin is filed as an item, and Intake does not start for it by itself: the line's own account is not a named requester.
 - "Can fail" means some mutant of the named classes fails the pin. It does not show that the pin's own assertion is the one that failed.
@@ -117,6 +117,40 @@ When `lib/check.py` refuses what an agent returned, `lib/agent.sh` hands the res
 - At Understand: a round that hands the agent its refused result.
 - At Shape, part three: everything on GitHub, and the session. The check and the gate ran here against item 12's real branch.
 - An agent's second try, on GitHub. A test runs it here with a stand-in for the agent's command.
+
+## The line described as data
+
+`model/` describes the three stages above as plain data, and `lib/model_check.py` checks that description against the workflows and scripts that run them. Nothing reads the description to run the line: the workflows do that. It is the first step toward a line that is built from its description.
+
+    python3 -B .github/line/lib/model_check.py .github/line/model --against .github/workflows
+
+It prints each disagreement on a line and exits 1 if there is one. Today it prints:
+
+    The model is consistent: 3 stages, 11 actors, 12 facts, 7 rules.
+    The workflows conform: 5 parts bound to 5 workflows, 19 jobs.
+    Built and never run: shape/refine.
+
+| File in `model/` | What it holds |
+|---|---|
+| `line.yaml` | The stages in order. Design to Integrate are named and marked proposed |
+| `stages/*.yaml` | One file a stage. It opens with the stage's contract: the facts it requires from earlier stages, the facts it provides to later ones, and where an item advances to. Each part says what starts it, who may enter, its actors (a person, an assistant, an agent or a job), and its gate: a rule and the outcomes it may have (advance, return, call, stuck) with their effects |
+| `item.yaml` | The item's fields, roles, events, signals and marks |
+| `facts.yaml` | What actors leave for each other and for the gate |
+| `rules.yaml` | Each rule: what it reads, what it returns, and the script that decides |
+| `bindings/github.yaml` | Everything that is true only of GitHub: the workflow of each part, the job of each actor and gate, the secret and the starter flags of each vendor, the triggers and the labels |
+| `schema/` | A JSON Schema for each kind of file |
+
+Three things are checked, each by tests that break one thing and expect it to be named:
+
+- The model against itself (`lib/model_check.py`): names resolve, a stage's parts keep to its contract, a fact is left before it is read, a gate has the outcomes its rule returns, an agent holds one key and writes nothing, an owner is assigned only when a person gave a signal.
+- The workflows against the model (`lib/model_conform.py`): every job is bound, an agent's job has one secret and read-only permissions, no other job has a secret, jobs wait in the order of the facts, caps and prompts agree, every state has a label.
+- Each rule's script against its rule (`tests/test_model_rules.py`): the line's tests are run once more, and what each script prints, the labels it sets and whether it assigns an owner are compared with the stage file and the binding.
+
+To change the line, change the workflow or the script and the stage file with it. The command says where the two disagree.
+
+The model files are YAML with restrictions: no anchors, aliases or merge keys, no duplicate keys, and only what JSON can hold. The checks need PyYAML. The line's other scripts use the standard library only. The whole suite takes about a minute, because the third check runs the line's tests a second time.
+
+What the model cannot say yet, among others: a stage run again by hand, what an agent is given on a later round, a person overruling a gate, and where a fact lives on the item. What an item must have when it enters a stage is read from the stage's first part and is not in the contract.
 
 ## Tests
 

@@ -7,9 +7,9 @@
 #   intake-check    runs a failing test the item brings, and writes none. No model.
 #   classifier      a second agent, from a second vendor, checks the type the requester
 #                   picked against the code. One API key, a read-only sandbox.
-#   admission-gate  posts what the boxes left, then applies the policy: admits a narrow
-#                   class alone, returns an item that is not ready, or calls a person.
-#                   No model, no key.
+#   admission-gate  posts what the boxes left, then applies the policy: returns an item
+#                   that is not ready, or calls a person. It admits nothing: a person
+#                   admits every item. No model, no key.
 #   admit           a person added the label "admit": checks that they may, records
 #                   them as the item's owner, and starts Understand. No model, no key.
 #
@@ -229,7 +229,6 @@ jobs:
     permissions:
       contents: read
       issues: write
-      actions: write
     steps:
       - name: Check out the line's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -260,12 +259,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B .github/line/lib/apply.py "$GITHUB_REPOSITORY" "$ITEM" run/effects.json .github/line
-      # A label set with this workflow's token starts no workflow. A dispatch does.
-      - name: Start Understand, when the gate admitted the item alone
-        if: steps.gate.outputs.outcome == 'admitted'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run line-understand.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f issue="$ITEM"
 
   admit:
     if: github.event.action == 'labeled' && github.event.label.name == 'admit'

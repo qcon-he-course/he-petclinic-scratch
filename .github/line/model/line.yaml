@@ -1,0 +1,31 @@
+# The delivery line of this repository, as a model.
+#
+# The workflows in .github/workflows/line-*.yml and the scripts in .github/line/lib
+# run the line. This folder describes it: who acts at each stage, what each actor
+# reads and leaves, and what each gate may decide. lib/model_check.py checks the
+# description against the workflows. Nothing here runs anything.
+#
+# The design is the project doc "Line spec: design" of 19 December 2026.
+spec: "0.1"
+name: he-petclinic-scratch
+
+# The branch the line works on. It was cut from the commit before PC-303 was
+# merged, so that PC-303 can go down the line from its one sentence.
+source-branch: line
+
+# The eight stages of the Week 5 blueprint, in order. A stage that is built has a
+# file in stages/. A proposed stage has only its name here.
+stages:
+  - name: intake
+  - name: understand
+  - name: shape
+  - name: design
+    proposed: true
+  - name: build
+    proposed: true
+  - name: verify
+    proposed: true
+  - name: review
+    proposed: true
+  - name: integrate
+    proposed: true

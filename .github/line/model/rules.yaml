@@ -1,0 +1,87 @@
+# The rules of the line. A rule decides what a gate does, from facts alone: it
+# calls no model. A gate names its rule, and the rule says here which facts it
+# reads and which outcomes it can return.
+#
+# For now a rule is the decision inside an existing gate script, named by its
+# path from .github/line.
+rules:
+  admission:
+    about: >-
+      Stuck if an actor left no result. Returned if the item is more than one idea,
+      a duplicate, or has a question only its requester can answer. Otherwise a
+      person is called. The rule admits nothing: a person admits every item.
+    reads: [intake-notes, proof, classification]
+    returns: [stuck, returned, called]
+    script: lib/gate.py
+
+  # It accepts a signal and is the rule of no gate.
+  admit-role:
+    about: >-
+      The person who gave the signal holds the role that admits the item's type,
+      and the gate had called a person for the item.
+    reads: [item]
+    returns: [accepted, refused]
+    script: lib/admit.py
+    prints:
+      "admitted=yes": accepted
+      "admitted=no": refused
+
+  pins-hold:
+    about: >-
+      Every pin runs and passes on today's code, and none is a pin that cannot
+      fail. Otherwise the pins go back to the agent while rounds remain.
+    reads: [pins, pin-report]
+    returns: [advance, return, stuck]
+    script: lib/understand_gate.py
+
+  # Accepts the signal "answered", and is the rule of Shape's first gate. It runs
+  # twice: in the session before each commit, on what is staged, and in the
+  # orchestrator on every commit of the pushed branch.
+  decisions-hold:
+    about: >-
+      The person who gave the signal is the item's owner, the item is at Shape with
+      no reviewed draft, every commit since Understand's pins changes only the
+      decisions log, the glossary and decision records, each is well formed, and
+      no question is open.
+    reads: [item, decisions]
+    returns: [accepted, refused]
+    script: lib/shape_answered.py
+    in-session: lib/session_check.py
+    prints:
+      "passed=yes": accepted
+      "passed=no": refused
+
+  draft-holds:
+    about: >-
+      Reviewed when the draft is complete, the reviewer has no finding and the
+      drafter has no question. Returned to the drafter for gaps and findings while
+      rounds remain. Parked, with the owner called, for a question or for findings
+      that stand after the last round. Stuck when the rounds are used up on gaps,
+      evidence is missing, or the branch moved after the commit check.
+    reads: [draft, completeness, draft-review]
+    returns: [reviewed, return, parked, stuck]
+    script: lib/draft_gate.py
+
+  # Accepts the signal "ready". Like decisions-hold, it runs in the session before
+  # each commit and in the orchestrator on the pushed branch.
+  spec-ready:
+    about: >-
+      The person who gave the signal is the item's owner, the item is at Shape with
+      a reviewed draft, every commit changes only the draft and what a session of
+      part one may change, the log leaves no question open, and the draft passes
+      the completeness check.
+    reads: [item, spec]
+    returns: [accepted, refused]
+    script: lib/ready.py
+    in-session: lib/session_check.py
+    prints:
+      "passed=yes": accepted
+      "passed=no": refused
+
+  spec-holds:
+    about: >-
+      Passed when the reviewer has no finding on the owner's spec. Returned to the
+      owner for a finding. Stuck when the reviewer left no result.
+    reads: [spec-review]
+    returns: [passed, returned, stuck]
+    script: lib/shape_gate.py

@@ -1,0 +1,56 @@
+# The item: one piece of work on the line, kept as a record in the project tracker.
+# Everything an actor leaves and every decision a gate makes is posted on it, so the
+# item is the record of what happened to it.
+#
+# This file says what the stage files may name: the item's fields, the roles a person
+# can hold toward it, the events that happen to it, the signals a person can give,
+# and the marks a gate can leave on it.
+
+fields:
+  type:
+    about: The kind of work, one of the types in policy.json. The requester picks it.
+  requester:
+    about: The person who filed the item.
+  owner:
+    about: The person who admitted the item. Whoever admits an item owns it.
+  round:
+    about: How many times the stage has run for this item, counting from 1.
+
+# The roles of policy.json are roles too: the product owner and the tech lead.
+roles:
+  requester:
+    about: The person who filed the item.
+  owner:
+    about: The person who admitted the item.
+
+events:
+  item.filed:
+    about: A person filed the item through the form.
+
+# A signal is an act by a person. "by" is the role that may give it, and "check" is
+# the rule that accepts it. A signal the rule refuses is taken back with the reason.
+signals:
+  admit:
+    about: A person admits the item and becomes its owner.
+    by: "policy.types.{type}.admitted-by"
+    check: admit-role
+
+  # Given from an attended session: it hands the owner's decisions over to the line.
+  answered:
+    about: The owner's decisions are on the item's branch, and no question is open.
+    by: owner
+    check: decisions-hold
+
+  # Given from an attended session: it hands the owner's version of the spec over.
+  ready:
+    about: The owner has read the reviewed draft, refined it, and stands behind it.
+    by: owner
+    check: spec-ready
+
+marks:
+  answered:
+    about: The owner's decisions passed the commit check. A spec is drafted from them.
+  admitted:
+    about: The item has an owner.
+  draft-reviewed:
+    about: The draft spec is complete and reviewed, and waits for the owner.

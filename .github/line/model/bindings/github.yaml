@@ -1,0 +1,114 @@
+# How the model maps to GitHub: Actions is the orchestrator and Issues is the
+# project tracker. The model itself names no product. Everything that is true only
+# of GitHub is here, so that another orchestrator needs another file like this one
+# and no change to the stages.
+orchestrator: github-actions
+tracker: github-issues
+
+# The script that starts every agent. It decides what an agent of each vendor may
+# do, so what the model says an agent runs is checked against this script.
+starter: lib/agent.sh
+
+# "shown-by" is text the starter must hold for what is said of the vendor to be true.
+# "caps" are the limits the starter puts on a run of that vendor.
+vendors:
+  # Claude Code is started with no shell and no way to write: it reads files and
+  # returns a result.
+  claude:
+    secret: ANTHROPIC_API_KEY
+    runs: none
+    shown-by:
+      - "--bare"
+      - '--disallowedTools "Bash" "Edit" "Write"'
+    caps: [turns, usd, seconds]
+
+  # Codex reads files through shell commands, in a sandbox that cannot write and has
+  # no network, and with every variable named like a key taken out of what a command
+  # sees. The starter gives it a time cap and no cap on turns or cost.
+  codex:
+    secret: OPENAI_API_KEY
+    runs: sandbox
+    shown-by:
+      - "--sandbox read-only"
+      - "shell_environment_policy.ignore_default_excludes=false"
+    caps: [seconds]
+
+# What starts a workflow: an event on the item, a signal from a person, which is a
+# label they add, or the gate of the part before, which starts the next workflow.
+triggers:
+  event:
+    item.filed:
+      on-event: issues
+      activity: opened
+  signal:
+    on-event: issues
+    activity: labeled
+  advance: workflow_dispatch
+
+# The item's state is its labels. policy.json holds each label's color and words.
+labels:
+  stage: "stage:{stage}"
+  stuck: stuck
+  call: "called:{role}"
+  # A role whose call has a label of its own.
+  call-as:
+    owner: parked
+  return: returned
+  signal: "{signal}"
+  mark: "{mark}"
+
+# One part of a stage is one workflow. The door is the job that lets the item in:
+# it is what a part's "enters-when" becomes. Every actor and the gate is one job,
+# and so is the check that accepts a signal.
+
+# What sets up an attended session on a person's computer: the working folder on the
+# item's branch, the skill, and the rule's check as a commit hook.
+session-starter: shape/start-session.sh
+
+parts:
+  intake/main:
+    workflow: line-intake.yml
+    door: door
+    jobs:
+      intake-agent: intake-agent
+      intake-check: intake-check
+      classifier: classifier
+      admission-gate: admission-gate
+    signals:
+      admit: admit
+
+  understand/main:
+    workflow: line-understand.yml
+    door: door
+    jobs:
+      pin-agent: pin-agent
+      mutation-sensor: mutation-sensor
+      understand-gate: understand-gate
+
+  # The owner's session runs in no workflow. The one job accepts the signal and is
+  # the gate. There is no door: the job itself checks that the item is at Shape.
+  shape/decide:
+    workflow: line-shape.yml
+    jobs:
+      commit-check: commit-check
+    signals:
+      answered: commit-check
+
+  shape/draft:
+    workflow: line-shape-draft.yml
+    door: door
+    jobs:
+      spec-drafter: spec-drafter
+      completeness-check: completeness-check
+      reviewer: reviewer
+      draft-gate: draft-gate
+
+  # The owner's session runs in no workflow. The job ready-check accepts the signal,
+  # and the reviewer and the gate follow it. There is no door.
+  shape/refine:
+    workflow: line-shape-ready.yml
+    jobs:
+      reviewer: reviewer
+      shape-gate: shape-gate
+    signals:
+      ready: ready-check

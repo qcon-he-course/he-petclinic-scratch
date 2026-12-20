@@ -1,0 +1,73 @@
+# The facts of the line: each named result an actor leaves for the actors and
+# gates after it. An actor names a fact in "leaves", and a later actor or a gate
+# names it in "reads". Who leaves a fact is not written here: the stage files say.
+#
+# A schema is the JSON Schema of the result, by its path from .github/line.
+# This file holds the facts of Intake and Understand. Shape's come with its stage file.
+facts:
+  item:
+    about: >-
+      The idea in the requester's words, the type they picked, the owner and the
+      round. The orchestrator reads it from the project tracker. No actor leaves it.
+
+  intake-notes:
+    about: >-
+      What the intake agent found: whether the item is one idea, the team's words
+      for the requester's words, duplicates, and standing decisions it would reverse.
+    schema: intake/intake-agent.schema.json
+
+  proof:
+    about: >-
+      What the intake check found when it ran the failing test that came with the
+      item, if one came.
+
+  classification:
+    about: The classifier's type for the item, and whether it agrees with the requester's.
+    schema: intake/classifier.schema.json
+
+  pins:
+    about: >-
+      Tests of what the code does today. Each pin cites a test that exists or
+      comes with a new test file, whole. It also holds behavior the agent finds
+      suspect, and what it could not pin.
+    schema: understand/pin-agent.schema.json
+
+  pin-report:
+    about: >-
+      For each pin: whether it ran and passed on today's code, and whether it
+      failed for at least one mutant of the production classes it names.
+
+  decisions:
+    about: >-
+      What the owner decided in the session: the decisions log, with the facts the
+      decisions rest on and no question open, terms added to the glossary and,
+      rarely, a decision record. On the item's branch.
+
+  draft:
+    about: >-
+      The draft spec: a proposal and each delta spec, whole, with a level and the
+      decisions behind every scenario. It also holds any question the drafter has
+      for the owner.
+    schema: shape/spec-drafter.schema.json
+
+  completeness:
+    about: >-
+      Whether the draft has the template's form, every decision is in a scenario
+      or listed as having none, and every pin a decision changes is named.
+
+  draft-review:
+    about: >-
+      The reviewer's findings on the draft, each against a decision or a pin, each
+      quoting the draft. Left only when the draft is complete.
+    schema: shape/spec-reviewer.schema.json
+
+  spec:
+    about: >-
+      The draft as the owner left it, on the item's branch at the commit the ready
+      check passed on, with what the owner changed since the reviewed draft.
+
+  spec-review:
+    about: >-
+      The reviewer's findings on the spec as the owner left it, what the owner
+      changed first. The same prompt and schema as the review of the draft.
+    schema: shape/spec-reviewer.schema.json

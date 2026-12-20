@@ -1,0 +1,84 @@
+# Understand, the second stage: today's behavior is pinned before anyone decides
+# what the code should do. No person acts at this stage.
+stage: understand
+about: >-
+  Record what the code does today as tests, called pins, and show that each pin
+  can fail.
+
+# The contract of the stage. Its parts may read from earlier stages only what it
+# requires, and must leave what it provides. An item leaves by advancing to Shape.
+requires:
+  facts: [intake-notes, proof, classification]
+provides:
+  facts: [pins, pin-report]
+  to: [shape]
+
+parts:
+  - part: main
+    evidence:
+      status: ran
+      run: "45199124585"
+      note: >-
+        PC-303 as item 12, on 23 November 2026. Nine pins, six written and three
+        cited, passed in the first round of this run, which the owner started by
+        hand. Before it the item went stuck: in runs 45197272937, 45197608484 and
+        45198071182 the check refused the agent's result three times, each time
+        for a quote that was too short or not at the place it cited.
+
+    # The person who admits the item starts this part.
+    starts-on:
+      advance-from: intake
+    enters-when:
+      stage: understand
+      has: [owner]
+
+    actors:
+      # The agent holds one key and reads an item nobody has vetted, so it gets no
+      # shell and no way to write. It cannot run the tests it writes: it predicts
+      # what each pin will show, and the sensor's run is the evidence.
+      - name: pin-agent
+        kind: agent
+        vendor: claude
+        runs: none
+        caps:
+          turns: 80
+          usd: 3
+          seconds: 1200
+        tries: 2
+        prompt: understand/pin-agent.md
+        result-schema: understand/pin-agent.schema.json
+        reads: [item, intake-notes, proof, classification]
+        leaves: pins
+
+      # The sensor holds no key, so it can run the agent's tests. It writes the
+      # test files into a checkout, runs them, then changes the production code in
+      # small ways and runs them again.
+      - name: mutation-sensor
+        kind: job
+        runs: host
+        reads: [pins]
+        leaves: pin-report
+
+    gate:
+      name: understand-gate
+      rule: pins-hold
+      reads: [pins, pin-report]
+      outcomes:
+        # The written pins go to the item's branch, and each suspect becomes a new item.
+        advance:
+          kind: advance
+          to: shape
+          effects:
+            - publish: pins
+            - file-items: pins.suspects
+
+        # A pin that does not build, does not pass or cannot fail goes back to the
+        # agent with the reasons.
+        return:
+          kind: return
+          to: pin-agent
+          max-rounds: policy.understand.max-rounds
+
+        # The rounds are used up, or the sensor left nothing to read.
+        stuck:
+          kind: stuck

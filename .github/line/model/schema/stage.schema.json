@@ -1,0 +1,355 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A stage file of the line's model",
+  "type": "object",
+  "required": [
+    "stage",
+    "requires",
+    "provides",
+    "parts"
+  ],
+  "properties": {
+    "stage": {
+      "type": "string"
+    },
+    "about": {
+      "type": "string"
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "part",
+          "starts-on",
+          "enters-when",
+          "actors",
+          "gate"
+        ],
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "about": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ran",
+                  "built",
+                  "proposed"
+                ]
+              },
+              "run": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "starts-on": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "advance-from": {
+                "type": [
+                  "string",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "event": {
+                "type": "string"
+              },
+              "signal": {
+                "type": "string"
+              }
+            }
+          },
+          "enters-when": {
+            "type": "object",
+            "required": [
+              "stage"
+            ],
+            "properties": {
+              "stage": {
+                "type": "string"
+              },
+              "has": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "filed-by": {
+                "type": "string"
+              },
+              "marked": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "actors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "kind"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "person",
+                    "assistant",
+                    "agent",
+                    "job"
+                  ]
+                },
+                "about": {
+                  "type": "string"
+                },
+                "vendor": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex"
+                  ]
+                },
+                "runs": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "sandbox",
+                    "host"
+                  ]
+                },
+                "caps": {
+                  "type": "object",
+                  "required": [],
+                  "properties": {
+                    "turns": {
+                      "type": "integer"
+                    },
+                    "usd": {
+                      "type": "number"
+                    },
+                    "seconds": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "tries": {
+                  "type": "integer"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "result-schema": {
+                  "type": "string"
+                },
+                "reads": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "leaves": {
+                  "type": "string"
+                },
+                "requires-passed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "for": {
+                  "type": "string"
+                },
+                "skill": {
+                  "type": "string"
+                },
+                "may-write": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "times": {
+                  "type": "string"
+                },
+                "variants": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "claude",
+                      "codex"
+                    ]
+                  }
+                },
+                "hands-over-on": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "gate": {
+            "type": "object",
+            "required": [
+              "name",
+              "rule",
+              "reads",
+              "outcomes"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "reads": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "outcomes": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "advance",
+                        "return",
+                        "call",
+                        "stuck"
+                      ]
+                    },
+                    "to": {
+                      "type": [
+                        "string",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "max-rounds": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "effects": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [],
+                        "properties": {
+                          "publish": {
+                            "type": "string"
+                          },
+                          "file-items": {
+                            "type": "string"
+                          },
+                          "mark": {
+                            "type": "string"
+                          },
+                          "unmark": {
+                            "type": "string"
+                          },
+                          "assign-owner": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "resume": {
+                      "type": "object",
+                      "required": [
+                        "signal"
+                      ],
+                      "properties": {
+                        "signal": {
+                          "type": "string"
+                        },
+                        "then": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "partial": {
+      "type": "boolean"
+    },
+    "requires": {
+      "type": "object",
+      "required": [
+        "facts"
+      ],
+      "properties": {
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "provides": {
+      "type": "object",
+      "required": [
+        "facts",
+        "to"
+      ],
+      "properties": {
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

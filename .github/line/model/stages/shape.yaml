@@ -1,0 +1,247 @@
+# Shape, the third stage of the line: the item's owner decides how the idea should
+# behave, a spec is drafted from the decisions and reviewed, and the owner refines it.
+stage: shape
+about: >-
+  Turn an admitted, pinned idea into a spec its owner has decided, read and marked
+  ready.
+
+# The contract of the stage. The draft, the completeness report and the reviews are
+# the stage's own: no later stage may read them. What Design will need is a call made
+# before Design is built: the spec and the decisions it rests on.
+requires:
+  facts: [intake-notes, pins, pin-report]
+provides:
+  facts: [decisions, spec]
+  to: [design]
+
+parts:
+  # Part one: the owner decides, in an attended session on their own computer. The
+  # orchestrator does nothing until the owner gives the signal.
+  - part: decide
+    evidence:
+      status: ran
+      run: "45209935534"
+      note: >-
+        PC-303 as item 12, on 23 November 2026: 13 decisions and one glossary
+        term. The commit check passed and started the draft. An earlier run that
+        day, 45207236491, also passed: the workflow then had no step that starts
+        the draft. A third, 45576781143 on 25 November, accepted the owner's
+        answer to the question that had parked the draft.
+
+    # Understand's gate moves the item here. Nothing starts: the item waits for
+    # its owner.
+    starts-on:
+      advance-from: understand
+    enters-when:
+      stage: shape
+      has: [owner]
+
+    actors:
+      # The owner's assistant, with the owner's own key, on the owner's computer.
+      # It asks in rounds and writes each decision down. It may change these paths
+      # on the item's branch and no other. The session runs the rule that accepts
+      # the signal before each commit, and a person can skip it there. The
+      # orchestrator runs it again on the pushed branch, where nobody can.
+      - name: owner-session
+        kind: assistant
+        for: owner
+        skill: shape/refine-item
+        may-write:
+          - "openspec/changes/item-{item}/decisions.md"
+          - GLOSSARY.md
+          - "docs/adr/*.md"
+        reads: [item, intake-notes, pins, pin-report]
+        leaves: decisions
+        hands-over-on: answered
+
+    # The gate is the check of the signal: one job accepts the signal and judges
+    # the branch.
+    gate:
+      name: commit-check
+      rule: decisions-hold
+      reads: [item, decisions]
+      outcomes:
+        # The decisions are listed on the item, and a spec is drafted from them.
+        accepted:
+          kind: advance
+          to: shape/draft
+          effects:
+            - mark: answered
+
+        # The signal is taken back, with the reasons. The change goes back to the
+        # session.
+        refused:
+          kind: return
+          to: owner
+
+  # Part two: a spec is drafted from the owner's decisions and reviewed. The owner's
+  # session has ended. A person acts only when the gate calls them.
+  - part: draft
+    evidence:
+      status: ran
+      run: "45577367345"
+      note: >-
+        PC-303 as item 12. On 23 November 2026, run 45210001402: the drafter asked
+        one question, and the gate parked the item and called the owner. On
+        25 November, after the owner's answer, run 45576839326: the reviewer had two
+        findings, and the gate returned the draft. Run 45577367345, round 2: no
+        finding, and the draft went to the item's branch.
+
+    # The commit check of part one starts this part.
+    starts-on:
+      advance-from: shape/decide
+    enters-when:
+      stage: shape
+      has: [owner]
+      marked: [answered]
+
+    actors:
+      # Holds one key and has no shell. It returns the proposal and each delta spec,
+      # whole, and any question only the owner can answer.
+      - name: spec-drafter
+        kind: agent
+        vendor: claude
+        runs: none
+        caps:
+          turns: 80
+          usd: 3
+          seconds: 1200
+        tries: 2
+        prompt: shape/spec-drafter.md
+        result-schema: shape/spec-drafter.schema.json
+        reads: [item, decisions, pins]
+        leaves: draft
+
+      # Holds no key. It writes the draft into a checkout and holds it to the
+      # template's form, and every decision to the draft.
+      - name: completeness-check
+        kind: job
+        runs: host
+        reads: [draft, decisions]
+        leaves: completeness
+
+      # A second agent, from a second vendor, in a fresh session. It runs only on a
+      # complete draft, so the gate may find no review.
+      - name: reviewer
+        kind: agent
+        vendor: codex
+        runs: sandbox
+        caps:
+          seconds: 900
+        tries: 2
+        prompt: shape/spec-reviewer.md
+        result-schema: shape/spec-reviewer.schema.json
+        reads: [item, draft, decisions, pins]
+        requires-passed: [completeness-check]
+        leaves: draft-review
+
+    gate:
+      name: draft-gate
+      rule: draft-holds
+      reads: [draft, completeness, draft-review]
+      outcomes:
+        # No gap, no finding, no question. The draft goes to the item's branch and
+        # waits for the owner.
+        reviewed:
+          kind: advance
+          to: shape/refine
+          effects:
+            - publish: draft
+            - mark: draft-reviewed
+
+        # Gaps and findings go back to the drafter with the reasons.
+        return:
+          kind: return
+          to: spec-drafter
+          max-rounds: policy.shape.max-rounds
+
+        # The drafter asks a question, or the rounds are used up and the reviewer
+        # still has findings. An agent that runs unattended never decides for a
+        # person. The owner answers in a session as in part one, and the signal is
+        # taken there: the commit check starts this part again, at round 1.
+        parked:
+          kind: call
+          role: owner
+          resume:
+            signal: answered
+            at: shape/decide
+          effects:
+            - unmark: answered
+
+        # The rounds are used up on gaps, a check or the reviewer left nothing, or
+        # the branch moved after the commit check passed.
+        stuck:
+          kind: stuck
+
+  # Part three: the owner reads the reviewed draft, refines it in an attended session
+  # and marks it ready. The reviewer then reads the spec as the owner left it.
+  - part: refine
+    evidence:
+      status: built
+      note: >-
+        The workflow line-shape-ready.yml has never run, as of 20 December 2026.
+        Item 12 waits here, with a reviewed draft.
+
+    # The draft gate moves the item here. Nothing starts: the item waits for its
+    # owner.
+    starts-on:
+      advance-from: shape/draft
+    enters-when:
+      stage: shape
+      has: [owner]
+      marked: [draft-reviewed]
+
+    actors:
+      # The owner's assistant again, with another skill. It may change the draft and
+      # what a session of part one may change: a change of behavior is a change of a
+      # decision, and goes into the log first.
+      - name: owner-session
+        kind: assistant
+        for: owner
+        skill: shape/refine-draft
+        may-write:
+          - "openspec/changes/item-{item}/proposal.md"
+          - "openspec/changes/item-{item}/specs/*/spec.md"
+          - "openspec/changes/item-{item}/decisions.md"
+          - GLOSSARY.md
+          - "docs/adr/*.md"
+        reads: [item, intake-notes, pins, pin-report, decisions, draft]
+        leaves: spec
+        hands-over-on: ready
+
+      # The reviewer of part two, in a fresh session, on the spec as the owner left
+      # it. It runs once the signal is accepted.
+      - name: reviewer
+        kind: agent
+        vendor: codex
+        runs: sandbox
+        caps:
+          seconds: 900
+        tries: 2
+        prompt: shape/spec-reviewer.md
+        result-schema: shape/spec-reviewer.schema.json
+        reads: [item, spec, decisions, pins]
+        leaves: spec-review
+
+    gate:
+      name: shape-gate
+      rule: spec-holds
+      reads: [spec-review]
+      outcomes:
+        # No finding. Ready is not approved: approval waits for Design.
+        passed:
+          kind: advance
+          to: design
+          effects:
+            - unmark: answered
+            - unmark: draft-reviewed
+
+        # A finding goes to the owner, in a session: nobody else changes the
+        # owner's spec. The signal is taken back.
+        returned:
+          kind: return
+          to: owner
+
+        # The reviewer left no result.
+        stuck:
+          kind: stuck

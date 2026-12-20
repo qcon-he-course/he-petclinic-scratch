@@ -22,6 +22,9 @@ rules:
     reads: [item]
     returns: [accepted, refused]
     script: lib/admit.py
+    prints:
+      "admitted=yes": accepted
+      "admitted=no": refused
 
   pins-hold:
     about: >-
@@ -44,6 +47,9 @@ rules:
     returns: [accepted, refused]
     script: lib/shape_answered.py
     in-session: lib/session_check.py
+    prints:
+      "passed=yes": accepted
+      "passed=no": refused
 
   draft-holds:
     about: >-
@@ -68,6 +74,9 @@ rules:
     returns: [accepted, refused]
     script: lib/ready.py
     in-session: lib/session_check.py
+    prints:
+      "passed=yes": accepted
+      "passed=no": refused
 
   spec-holds:
     about: >-

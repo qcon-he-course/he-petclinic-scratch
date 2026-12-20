@@ -46,7 +46,9 @@ Consistent means:
                gate reads what its rule reads and has the outcomes its rule returns,
                and beside them only an outcome a call resumes into. An outcome that
                assigns an owner is one the rule cannot return: a person's signal
-               reaches it, and that person is the owner
+               reaches it, and that person is the owner. A rule's script prints
+               outcome=<name>; a rule whose script prints something else says what it
+               prints for each outcome it returns, each once
   outcomes     a part can advance; an advance names a stage of the line; a return
                names an actor of its part and a round limit, which is a place in
                policy.json that holds a whole number; an effect names a fact
@@ -97,6 +99,16 @@ def in_policy(policy, place):
             return None
         value = value[key]
     return value
+
+
+def outcome_printed(rule, word):
+    """The outcome of a rule that its script means by the first word it prints, or None.
+
+    A script prints outcome=<name>. A rule whose script prints something else says so
+    under prints, as "passed=yes": accepted."""
+    if "prints" in rule:
+        return rule["prints"].get(word)
+    return word[len("outcome="):] if word.startswith("outcome=") else None
 
 
 def actor_problems(at, actor):
@@ -557,6 +569,14 @@ def consistency(model):
 
     problems += [f"facts.yaml: no actor or gate reads or leaves the fact {f}" for f in facts if f not in used_facts and f != "item"]
     problems += [f"rules.yaml: no gate uses the rule {r}" for r in rules if r not in used_rules]
+    for name, rule in rules.items():
+        meant = list(rule.get("prints", {}).values())
+        if twice(meant):
+            problems.append(f"rules.yaml: {name} says its script prints {listed(twice(meant))} in two ways; "
+                            "an outcome is printed one way")
+        elif "prints" in rule and set(meant) != set(rule["returns"]):
+            problems.append(f"rules.yaml: {name} says what its script prints for {listed(meant)}, "
+                            f"and it returns {listed(rule['returns'])}")
     return problems, gaps
 
 

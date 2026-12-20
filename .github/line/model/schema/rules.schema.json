@@ -37,6 +37,12 @@
           },
           "in-session": {
             "type": "string"
+          },
+          "prints": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         }
       }

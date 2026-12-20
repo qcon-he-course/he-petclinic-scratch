@@ -279,6 +279,13 @@ class Gate(unittest.TestCase):
         self.assertEqual((effects["assign"], effects["add"]), ([], ["called:product-owner"]))
         self.assertNotIn("stage:intake", effects["remove"])
 
+    def test_main_marks_an_item_that_is_not_ready_as_returned(self):
+        """The model's check of rules against scripts found that no test ran the gate's main to this outcome."""
+        effects = self.run_gate(results(agent_result(one_idea=False, ideas=["Show the age.", "Sort the pets."])))
+        self.assertEqual((effects["add"], effects["assign"]), (["returned"], []))
+        self.assertNotIn("returned", effects["remove"])
+        self.assertIn("**Returned to the requester**", effects["comments"][-1])
+
     def test_the_policy_names_no_class_the_gate_admits_alone(self):
         self.assertNotIn("admitted-alone", POLICY)
 

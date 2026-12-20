@@ -4,6 +4,8 @@
   "type": "object",
   "required": [
     "stage",
+    "requires",
+    "provides",
     "parts"
   ],
   "properties": {
@@ -313,6 +315,41 @@
     },
     "partial": {
       "type": "boolean"
+    },
+    "requires": {
+      "type": "object",
+      "required": [
+        "facts"
+      ],
+      "properties": {
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "provides": {
+      "type": "object",
+      "required": [
+        "facts",
+        "to"
+      ],
+      "properties": {
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }

@@ -5,6 +5,15 @@ about: >-
   Turn an admitted, pinned idea into a spec its owner has decided, read and marked
   ready.
 
+# The contract of the stage. The draft, the completeness report and the reviews are
+# the stage's own: no later stage may read them. What Design will need is a call made
+# before Design is built: the spec and the decisions it rests on.
+requires:
+  facts: [intake-notes, pins, pin-report]
+provides:
+  facts: [decisions, spec]
+  to: [design]
+
 parts:
   # Part one: the owner decides, in an attended session on their own computer. The
   # orchestrator does nothing until the owner gives the signal.

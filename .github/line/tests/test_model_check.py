@@ -202,14 +202,18 @@ class Consistency(unittest.TestCase):
 
     def test_an_advance_names_where_the_item_goes(self):
         del self.outcomes["advance"]["to"]
-        self.assertEqual(self.problems(), ["understand/main: the outcome advance advances the item and does not say where to"])
+        self.assertEqual(self.problems(), ["understand/main: the outcome advance advances the item and does not say where to",
+                                           "understand: provides an advance to shape, and no outcome of the stage goes there"])
 
     def test_an_advance_goes_to_a_stage_of_the_line(self):
         self.outcomes["advance"]["to"] = "production"
-        self.assertEqual(self.problems(), ["understand/main: the outcome advance goes to production, and line.yaml names no such stage"])
+        self.assertEqual(self.problems(), ["understand/main: the outcome advance goes to production, and line.yaml names no such stage",
+                                           "understand: provides an advance to shape, and no outcome of the stage goes there"])
 
     def test_an_advance_may_go_to_a_proposed_stage(self):
-        self.outcomes["advance"]["to"] = "design"
+        passed = self.model["stages"]["shape"]["parts"][2]["gate"]["outcomes"]["passed"]
+        design = next(s for s in self.model["line"]["stages"] if s["name"] == "design")
+        self.assertEqual((passed["to"], design.get("proposed")), ("design", True))
         self.assertEqual(self.problems(), [])
 
     def test_a_return_goes_to_an_actor_of_its_part(self):
@@ -457,6 +461,94 @@ class Attended(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(gaps, ["shape is modelled in part: its stage file says partial",
                                 "shape/decide: starts on an advance from shape/before, a part that is not modelled yet"])
+
+
+class Contract(unittest.TestCase):
+    """What a stage requires at its entry and provides at its exit. Its parts may read from
+    earlier stages no more than it requires, and must leave at least what it provides."""
+
+    def setUp(self):
+        model, problems = model_load.load_model(MODEL)
+        self.assertEqual(problems, [])
+        self.model = copy.deepcopy(model)
+        self.intake, self.understand, self.shape = (self.model["stages"][n] for n in ("intake", "understand", "shape"))
+
+    def problems(self):
+        return model_check.consistency(self.model)[0]
+
+    def test_each_stage_says_what_it_requires_and_provides(self):
+        self.assertEqual((self.intake["requires"], self.intake["provides"]),
+                         ({"facts": []}, {"facts": ["intake-notes", "proof", "classification"], "to": ["understand"]}))
+        self.assertEqual((self.understand["requires"], self.understand["provides"]),
+                         ({"facts": ["intake-notes", "proof", "classification"]}, {"facts": ["pins", "pin-report"], "to": ["shape"]}))
+        self.assertEqual((self.shape["requires"], self.shape["provides"]),
+                         ({"facts": ["intake-notes", "pins", "pin-report"]}, {"facts": ["decisions", "spec"], "to": ["design"]}))
+        self.assertEqual(self.problems(), [])
+
+    # Entry: facts from earlier stages
+
+    def test_a_stage_reads_from_an_earlier_stage_only_what_it_requires(self):
+        self.shape["requires"]["facts"].remove("pins")
+        self.assertEqual(self.problems(), ["shape: reads pins from understand, and does not require it"])
+
+    def test_a_stage_may_require_more_than_its_parts_read(self):
+        self.shape["requires"]["facts"].append("proof")
+        self.assertEqual(self.problems(), [])
+
+    def test_what_a_stage_requires_is_provided_by_an_earlier_stage(self):
+        self.understand["provides"]["facts"].remove("pins")
+        self.assertEqual(self.problems(), ["shape: requires pins, which understand leaves and does not provide"])
+
+    def test_a_stage_requires_nothing_of_itself_or_of_a_later_stage(self):
+        self.understand["requires"]["facts"].append("spec")
+        self.assertEqual(self.problems(), ["understand: requires spec, and no earlier stage provides it"])
+
+    # Exit: facts for later stages
+
+    def test_a_stage_leaves_what_it_provides(self):
+        self.shape["provides"]["facts"].append("pins")
+        self.assertEqual(self.problems(), ["shape: provides pins, and no actor of the stage leaves it"])
+
+    def test_a_stage_may_leave_more_than_it_provides(self):
+        left = {a["leaves"] for p in self.shape["parts"] for a in p["actors"]}
+        self.assertEqual(sorted(left - set(self.shape["provides"]["facts"])), ["completeness", "draft", "draft-review", "spec-review"])
+        self.assertEqual(self.problems(), [])
+
+    def test_what_a_stage_modelled_in_part_does_not_leave_yet_is_a_gap(self):
+        self.shape["partial"] = True
+        self.shape["provides"]["facts"].append("pins")
+        problems, gaps = model_check.consistency(self.model)
+        self.assertEqual(problems, [])
+        self.assertIn("shape: provides pins, which no actor of the stage leaves yet", gaps)
+
+    # Exit: where an item goes
+
+    def test_a_stage_provides_every_advance_out_of_it(self):
+        self.shape["provides"]["to"] = []
+        self.assertEqual(self.problems(), ["shape: an outcome advances the item to design, and the stage does not provide that"])
+
+    def test_a_stage_has_every_advance_it_provides(self):
+        self.shape["provides"]["to"].append("review")
+        self.assertEqual(self.problems(), ["shape: provides an advance to review, and no outcome of the stage goes there"])
+
+    def test_two_stages_agree_on_the_advance_between_them(self):
+        self.shape["parts"][0]["starts-on"]["advance-from"] = "intake"
+        self.assertEqual(self.problems(), [
+            "understand: provides an advance to shape, and shape does not start on an advance from understand",
+            "shape: starts on an advance from intake, and intake does not provide an advance to shape"])
+
+    # Entry: what the item has
+
+    def test_an_item_has_an_owner_only_after_an_outcome_assigned_one(self):
+        admitted = self.intake["parts"][0]["gate"]["outcomes"]["admitted"]
+        admitted["effects"] = [e for e in admitted["effects"] if "assign-owner" not in e]
+        self.assertEqual(self.problems(), [f"{at}: is entered by an item that has an owner, and no outcome before it assigns one"
+                                           for at in ("understand/main", "shape/decide", "shape/draft", "shape/refine")])
+
+    def test_an_item_has_a_mark_only_after_an_outcome_set_it(self):
+        accepted = self.shape["parts"][0]["gate"]["outcomes"]["accepted"]
+        del accepted["effects"]
+        self.assertEqual(self.problems(), ["shape/draft: is entered by an item marked answered, and no outcome before it marks the item so"])
 
 
 class Person(unittest.TestCase):

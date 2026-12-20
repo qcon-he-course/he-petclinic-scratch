@@ -5,6 +5,14 @@ about: >-
   Record what the code does today as tests, called pins, and show that each pin
   can fail.
 
+# The contract of the stage. Its parts may read from earlier stages only what it
+# requires, and must leave what it provides. An item leaves by advancing to Shape.
+requires:
+  facts: [intake-notes, proof, classification]
+provides:
+  facts: [pins, pin-report]
+  to: [shape]
+
 parts:
   - part: main
     evidence:

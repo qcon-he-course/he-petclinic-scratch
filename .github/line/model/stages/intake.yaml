@@ -5,6 +5,14 @@ about: >-
   Prepare a filed idea for the person who admits it: is it one idea, what does the
   team call its words, is it a duplicate, and is its type right.
 
+# The contract of the stage. It needs nothing from an earlier stage. A later stage may
+# read these three facts and no other, and an item leaves by advancing to Understand.
+requires:
+  facts: []
+provides:
+  facts: [intake-notes, proof, classification]
+  to: [understand]
+
 parts:
   - part: main
     evidence:

@@ -14,6 +14,13 @@ Consistent means:
   the line     a stage is named once; a stage file belongs to a stage the line names,
                and a proposed stage has none; a stage names a part once. A part that
                is named and missing is a problem, unless its stage file says partial
+  a stage      says what it requires and what it provides. Its parts read from earlier
+               stages no more than the facts it requires, and each of those is provided
+               by an earlier stage. Its actors leave every fact it provides, and may
+               leave more: what is not provided is the stage's own. It provides every
+               advance out of it and has every advance it provides, and the stage an
+               advance goes to starts on it. A part entered by an item that has an
+               owner, or a mark, comes after an outcome that assigns or sets it
   a part       starts on one thing, an advance from a stage the line names, an event
                or a signal of item.yaml; is entered at a stage the line names, by an
                item that has fields and marks of item.yaml and that a group of
@@ -566,6 +573,66 @@ def consistency(model):
                     said = f"{first} and {second} run side by side and both publish {fact}"
                     if said not in problems:
                         problems.append(said)
+
+    # The contract of each stage: what it requires at its entry and provides at its exit
+    order = [n for n in dict.fromkeys(names) if n in stages]
+    left_in = {n: {a["leaves"] for p in stages[n]["parts"] for a in p["actors"] if "leaves" in a} for n in order}
+    for index, n in enumerate(order):
+        earlier, requires, provides = order[:index], stages[n]["requires"]["facts"], stages[n]["provides"]
+        unknown = [m for m in names[:names.index(n)] if m in missing]
+        read = {f for p in stages[n]["parts"] for a in p["actors"] + [p["gate"]] for f in a.get("reads", [])}
+        for f in sorted(read - left_in[n] - set(requires)):
+            origin = next((e for e in earlier if f in left_in[e]), None)
+            if origin is not None:
+                problems.append(f"{n}: reads {f} from {origin}, and does not require it")
+        for f in requires:
+            origin = next((e for e in earlier if f in left_in[e]), None)
+            if any(f in stages[e]["provides"]["facts"] for e in earlier):
+                continue
+            if origin is not None:
+                problems.append(f"{n}: requires {f}, which {origin} leaves and does not provide")
+            elif unknown:
+                gaps.append(f"{n}: requires {f}, and {listed(unknown)} is not modelled yet")
+            else:
+                problems.append(f"{n}: requires {f}, and no earlier stage provides it")
+        for f in provides["facts"]:
+            if f not in left_in[n] and n in partial:
+                gaps.append(f"{n}: provides {f}, which no actor of the stage leaves yet")
+            elif f not in left_in[n]:
+                problems.append(f"{n}: provides {f}, and no actor of the stage leaves it")
+        goes = {ref.split("/")[0] for p in stages[n]["parts"] for o in p["gate"]["outcomes"].values() if o["kind"] == "advance"
+                for ref in ([o["to"]] if isinstance(o.get("to"), str) else o.get("to") or [])} - {n}
+        problems += [f"{n}: an outcome advances the item to {t}, and the stage does not provide that"
+                     for t in sorted(goes) if t in names and t not in provides["to"]]
+        for t in provides["to"]:
+            if t not in goes and n in partial:
+                gaps.append(f"{n}: provides an advance to {t}, which no outcome of the stage has yet")
+            elif t not in goes:
+                problems.append(f"{n}: provides an advance to {t}, and no outcome of the stage goes there")
+            elif t in stages:
+                # Said only of a start that is sound in itself: a broken one is told where it is.
+                starts = stages[t]["parts"][0]["starts-on"]
+                other = starts.get("advance-from")
+                if len(starts) == 1 and ("event" in starts or "signal" in starts
+                                         or (isinstance(other, str) and other in names and other != n)):
+                    problems.append(f"{n}: provides an advance to {t}, and {t} does not start on an advance from {n}")
+        source = stages[n]["parts"][0]["starts-on"].get("advance-from")
+        if isinstance(source, str) and source in stages and n not in stages[source]["provides"]["to"]:
+            problems.append(f"{n}: starts on an advance from {source}, and {source} does not provide an advance to {n}")
+
+    # What the item has when it enters a part: an owner and marks, set by an outcome before it
+    assigned, marked = False, set()
+    for n, part in parts:
+        at = f"{n}/{part['part']}"
+        if n in names and not [m for m in names[:names.index(n)] if m in missing]:
+            if "owner" in part["enters-when"].get("has", []) and not assigned:
+                problems.append(f"{at}: is entered by an item that has an owner, and no outcome before it assigns one")
+            problems += [f"{at}: is entered by an item marked {m}, and no outcome before it marks the item so"
+                         for m in part["enters-when"].get("marked", []) if m in item["marks"] and m not in marked]
+        for outcome in part["gate"]["outcomes"].values():
+            for effect in outcome.get("effects", []):
+                assigned = assigned or bool(effect.get("assign-owner"))
+                marked |= {effect["mark"]} if "mark" in effect else set()
 
     # Signals: who may give each, and the rule that accepts it
     for name, signal in item["signals"].items():

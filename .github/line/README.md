@@ -133,7 +133,7 @@ It prints each disagreement on a line and exits 1 if there is one. Today it prin
 | File in `model/` | What it holds |
 |---|---|
 | `line.yaml` | The stages in order. Design to Integrate are named and marked proposed |
-| `stages/*.yaml` | One file a stage. Each part says what starts it, who may enter, its actors (a person, an assistant, an agent or a job), and its gate: a rule and the outcomes it may have (advance, return, call, stuck) with their effects |
+| `stages/*.yaml` | One file a stage. It opens with the stage's contract: the facts it requires from earlier stages, the facts it provides to later ones, and where an item advances to. Each part says what starts it, who may enter, its actors (a person, an assistant, an agent or a job), and its gate: a rule and the outcomes it may have (advance, return, call, stuck) with their effects |
 | `item.yaml` | The item's fields, roles, events, signals and marks |
 | `facts.yaml` | What actors leave for each other and for the gate |
 | `rules.yaml` | Each rule: what it reads, what it returns, and the script that decides |
@@ -142,7 +142,7 @@ It prints each disagreement on a line and exits 1 if there is one. Today it prin
 
 Three things are checked, each by tests that break one thing and expect it to be named:
 
-- The model against itself (`lib/model_check.py`): names resolve, a fact is left before it is read, a gate has the outcomes its rule returns, an agent holds one key and writes nothing, an owner is assigned only when a person gave a signal.
+- The model against itself (`lib/model_check.py`): names resolve, a stage's parts keep to its contract, a fact is left before it is read, a gate has the outcomes its rule returns, an agent holds one key and writes nothing, an owner is assigned only when a person gave a signal.
 - The workflows against the model (`lib/model_conform.py`): every job is bound, an agent's job has one secret and read-only permissions, no other job has a secret, jobs wait in the order of the facts, caps and prompts agree, every state has a label.
 - Each rule's script against its rule (`tests/test_model_rules.py`): the line's tests are run once more, and what each script prints, the labels it sets and whether it assigns an owner are compared with the stage file and the binding.
 
@@ -150,7 +150,7 @@ To change the line, change the workflow or the script and the stage file with it
 
 The model files are YAML with restrictions: no anchors, aliases or merge keys, no duplicate keys, and only what JSON can hold. The checks need PyYAML. The line's other scripts use the standard library only. The whole suite takes about a minute, because the third check runs the line's tests a second time.
 
-What the model cannot say yet, among others: a stage run again by hand, what an agent is given on a later round, a person overruling a gate, and where a fact lives on the item. A stage's entry and exit are derived from its parts and are not declared.
+What the model cannot say yet, among others: a stage run again by hand, what an agent is given on a later round, a person overruling a gate, and where a fact lives on the item. What an item must have when it enters a stage is read from the stage's first part and is not in the contract.
 
 ## Tests
 

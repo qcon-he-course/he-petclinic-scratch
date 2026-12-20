@@ -19,7 +19,7 @@ The workflow is `.github/workflows/line-intake.yml`.
 
 1. Filing the form starts the workflow. The `door` job reads the issue as an item (`lib/item.py`). Only a requester named in `people.json` starts the agents: the repository is public, and each item spends two API calls.
 2. The two agents and the check run side by side. An agent's job holds one API key and has no permission to write. Its output is a result only when `lib/check.py` accepts it: the schema, a size a person can read, and every place it cites must exist in the checkout.
-3. The gate's job holds no key. It posts each box's result on the item as a comment, then applies the policy: stuck (a box left no result), returned (not ready), admitted (the narrow class), or called (a person).
+3. The gate's job holds no key. It posts each box's result on the item as a comment, then applies the policy: stuck (a box left no result), returned (not ready), or called (a person). The gate admits nothing: a person admits every item.
 4. A person admits by adding the label `admit`. The job checks that the person holds the role that admits the item's type, assigns them as the owner and moves the item to `stage:understand`. To change the type first, swap the `type:` label.
 
 The item's state is its labels: `stage:*`, `type:*`, and one of `called:*`, `returned`, `stuck`, `admitted`. Every result comment ends with the result as data and a marker, `<!-- line:result stage=… box=… run=… -->`, so that later stages can read the item. The data also says what ran the box: the tool, the model, the turns, the cost and the seconds. A stage reads results with `read_results` in `lib/common.py`, which takes them only from comments by `github-actions[bot]`.
@@ -102,7 +102,7 @@ When `lib/check.py` refuses what an agent returned, `lib/agent.sh` hands the res
 - A duplicate returns the item to the requester and names the other item. Nothing is written to the other item.
 - One job posts for all three boxes, after they finish, so that no job holds both a key and the right to write.
 - "Anyone can ask" is narrowed to the requesters in `people.json`.
-- The class admitted alone is a confirmed defect. The slide's "inside a budget" is not modelled.
+- The gate admits nothing alone. A person admits every item, a confirmed defect too (Prem, 20 December 2026). On the slide a policy admitted a confirmed defect "inside a budget".
 - The pin-requirements agent does not write to the branch. It returns the files, a job with no key runs them, and the gate's job pushes them only when they hold. On the slide the agent writes first and the sensor runs after.
 - A suspect pin is filed as an item, and Intake does not start for it by itself: the line's own account is not a named requester.
 - "Can fail" means some mutant of the named classes fails the pin. It does not show that the pin's own assertion is the one that failed.

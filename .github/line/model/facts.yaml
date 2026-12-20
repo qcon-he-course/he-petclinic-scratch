@@ -3,8 +3,7 @@
 # names it in "reads". Who leaves a fact is not written here: the stage files say.
 #
 # A schema is the JSON Schema of the result, by its path from .github/line.
-# This file holds the facts Understand reads and leaves. Intake's and Shape's
-# come with their stage files.
+# This file holds the facts of Intake and Understand. Shape's come with its stage file.
 facts:
   item:
     about: >-

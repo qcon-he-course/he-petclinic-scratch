@@ -22,8 +22,9 @@ import model_load  # noqa: E402
 MODEL = os.path.join(LINE, "model")
 WORKFLOWS = os.path.join(os.path.dirname(LINE), "workflows")
 W = "line-understand.yml"
+I = "line-intake.yml"
 GAPS = [f"{name} is bound to nothing in the model yet"
-        for name in ("line-intake.yml", "line-shape-draft.yml", "line-shape-ready.yml", "line-shape.yml")]
+        for name in ("line-shape-draft.yml", "line-shape-ready.yml", "line-shape.yml")]
 
 
 class Conformance(unittest.TestCase):
@@ -39,6 +40,10 @@ class Conformance(unittest.TestCase):
         self.part = self.model["stages"]["understand"]["parts"][0]
         self.agent = self.part["actors"][0]
         self.outcomes = self.part["gate"]["outcomes"]
+        self.intake = self.model["stages"]["intake"]["parts"][0]
+        self.classifier = self.intake["actors"][2]
+        self.intake_jobs = self.workflows[I]["jobs"]
+        self.labels = self.model["policy"]["labels"]
 
     def problems(self):
         return model_conform.conformance(self.model, self.workflows, LINE)[0]
@@ -59,7 +64,7 @@ class Conformance(unittest.TestCase):
 
     def test_once_every_built_stage_is_modelled_an_unbound_workflow_is_a_problem(self):
         for stage in self.model["line"]["stages"]:
-            if stage["name"] in ("intake", "shape"):
+            if stage["name"] == "shape":
                 stage["proposed"] = True
         problems, gaps = model_conform.conformance(self.model, self.workflows, LINE)
         self.assertEqual(gaps, [])
@@ -217,7 +222,8 @@ class Conformance(unittest.TestCase):
 
     def test_the_binding_has_the_vendor_of_every_agent(self):
         del self.binding["vendors"]["claude"]
-        self.assertEqual(self.problems(), ["bindings/github.yaml: no vendor claude, and understand/main has the claude agent pin-agent"])
+        self.assertEqual(self.problems(), ["bindings/github.yaml: no vendor claude, and intake/main has the claude agent intake-agent",
+                                           "bindings/github.yaml: no vendor claude, and understand/main has the claude agent pin-agent"])
 
     # What the conformance checks do not read yet
 
@@ -237,6 +243,70 @@ class Conformance(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertIn("understand/main: forks or joins, and no check reads that from a workflow yet", gaps)
 
+    # Caps by vendor
+
+    def test_an_agent_names_every_cap_the_starter_puts_on_its_vendor(self):
+        del self.agent["caps"]["usd"]
+        self.assertEqual(self.problems(), [
+            "understand/main: pin-agent names no cap on usd, and lib/agent.sh caps a claude agent on turns, usd and seconds"])
+
+    def test_an_agent_names_no_cap_the_starter_does_not_put_on_its_vendor(self):
+        self.classifier["caps"]["turns"] = 40
+        self.assertEqual(self.problems(), [
+            "intake/main: classifier names a cap on turns, and lib/agent.sh caps a codex agent on seconds alone"])
+
+    # Signals and triggers
+
+    def test_a_signal_a_part_takes_is_bound_to_a_job(self):
+        del self.binding["parts"]["intake/main"]["signals"]
+        self.assertEqual(self.problems(), ["bindings/github.yaml: intake/main binds no job to the signal admit",
+                                           f"{I}: the job admit is bound to nothing in the model"])
+
+    def test_a_signal_is_bound_to_a_job_that_is_there(self):
+        self.binding["parts"]["intake/main"]["signals"]["admit"] = "nope"
+        self.assertIn(f"bindings/github.yaml: intake/main binds the signal admit to the job nope, and {I} has no such job", self.problems())
+
+    def test_the_job_of_a_signal_runs_the_script_of_the_rule_that_accepts_it(self):
+        step = next(s for s in self.intake_jobs["admit"]["steps"] if "admit.py" in s.get("run", ""))
+        step["run"] = step["run"].replace("admit.py", "other.py")
+        self.assertEqual(self.problems(), [f"{I}: admit does not run lib/admit.py, the script of the rule admit-role that accepts the signal admit"])
+
+    def test_the_job_of_a_signal_holds_no_key(self):
+        self.intake_jobs["admit"]["env"] = {"ANTHROPIC_API_KEY": "${{ secrets.ANTHROPIC_API_KEY }}"}
+        self.assertEqual(self.problems(), [f"{I}: admit holds ANTHROPIC_API_KEY, and only an agent's job holds a key"])
+
+    def test_a_part_that_starts_on_an_event_has_a_workflow_that_starts_on_it(self):
+        self.workflows[I][True]["issues"]["types"] = ["labeled"]
+        self.assertEqual(self.problems(), [f"{I}: does not start on issues opened, and intake/main starts on the event item.filed"])
+
+    def test_a_part_that_takes_a_signal_has_a_workflow_that_starts_on_a_label(self):
+        self.workflows[I][True]["issues"]["types"] = ["opened"]
+        self.assertEqual(self.problems(), [f"{I}: does not start on issues labeled, and intake/main takes the signal admit"])
+
+    def test_a_part_that_starts_on_an_advance_has_a_workflow_another_can_start(self):
+        del self.workflows[W][True]["workflow_dispatch"]
+        self.assertEqual(self.problems(), [f"{W}: cannot be started by another workflow, and understand/main starts on an advance from intake"])
+
+    def test_the_binding_says_what_each_event_is_on_github(self):
+        del self.binding["triggers"]["event"]["item.filed"]
+        self.assertEqual(self.problems(), ["bindings/github.yaml: no trigger for the event item.filed, and intake/main starts on it"])
+
+    def test_a_role_that_is_called_has_a_label(self):
+        del self.labels["called:tech-lead"]
+        self.assertEqual(self.problems(), ["policy.json: no label called:tech-lead, and intake/main calls tech-lead"])
+
+    def test_a_return_to_a_person_has_a_label(self):
+        del self.labels["returned"]
+        self.assertEqual(self.problems(), ["policy.json: no label returned, and intake/main returns the item to a person"])
+
+    def test_a_signal_has_a_label(self):
+        del self.labels["admit"]
+        self.assertEqual(self.problems(), ["policy.json: no label admit, and intake/main takes the signal admit"])
+
+    def test_a_mark_has_a_label(self):
+        del self.labels["admitted"]
+        self.assertEqual(self.problems(), ["policy.json: no label admitted, and intake/main marks the item admitted"])
+
     # States, files and rules
 
     def test_a_stage_the_item_enters_or_advances_to_has_a_label(self):
@@ -244,11 +314,13 @@ class Conformance(unittest.TestCase):
         self.assertEqual(self.problems(), ["policy.json: no label stage:shape, and understand/main advances the item to shape"])
         self.setUp()
         del self.model["policy"]["labels"]["stage:understand"]
-        self.assertEqual(self.problems(), ["policy.json: no label stage:understand, and understand/main is entered at understand"])
+        self.assertEqual(self.problems(), ["policy.json: no label stage:understand, and intake/main advances the item to understand",
+                                           "policy.json: no label stage:understand, and understand/main is entered at understand"])
 
     def test_a_stuck_item_has_a_label(self):
         del self.model["policy"]["labels"]["stuck"]
-        self.assertEqual(self.problems(), ["policy.json: no label stuck, and understand/main has an outcome of the kind stuck"])
+        self.assertEqual(self.problems(), ["policy.json: no label stuck, and intake/main has an outcome of the kind stuck",
+                                           "policy.json: no label stuck, and understand/main has an outcome of the kind stuck"])
 
     def test_a_facts_schema_is_a_file_of_the_line(self):
         self.model["facts"]["facts"]["pins"]["schema"] = "understand/nope.json"
@@ -300,9 +372,9 @@ class CommandLine(unittest.TestCase):
         p = self.run_check(MODEL, "--against", WORKFLOWS)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         lines = p.stdout.splitlines()
-        self.assertEqual(lines[:2], ["The model is consistent: 1 stage, 2 actors, 6 facts, 1 rule.",
-                                     "The workflows conform: 1 part bound to 1 workflow, 4 jobs."])
-        self.assertEqual(lines[-4:], ["  " + g for g in GAPS])
+        self.assertEqual(lines[:2], ["The model is consistent: 2 stages, 5 actors, 6 facts, 3 rules.",
+                                     "The workflows conform: 2 parts bound to 2 workflows, 10 jobs."])
+        self.assertEqual(lines[-3:], ["  " + g for g in GAPS])
 
     def test_a_workflow_that_departs_from_the_model_exits_1_and_names_it(self):
         folder = tempfile.mkdtemp()
@@ -316,7 +388,7 @@ class CommandLine(unittest.TestCase):
             f.write(text.replace('AGENT_MAX_TURNS: "80"', 'AGENT_MAX_TURNS: "200"'))
         p = self.run_check(MODEL, "--against", folder)
         self.assertEqual((p.returncode, p.stdout.splitlines()),
-                         (1, ["The model is consistent: 1 stage, 2 actors, 6 facts, 1 rule.",
+                         (1, ["The model is consistent: 2 stages, 5 actors, 6 facts, 3 rules.",
                               f"{W}: pin-agent is capped at 200 turns, and the model says 80"]))
 
     def test_against_needs_a_folder(self):

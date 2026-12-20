@@ -20,11 +20,6 @@
     "product-owner": "the product owner",
     "tech-lead": "the tech lead"
   },
-  "admitted-alone": {
-    "type": "defect",
-    "proof": "fails as claimed",
-    "says": "a defect whose attached test fails as claimed, with the classifier in agreement and no standing decision reversed"
-  },
   "labels": {
     "line": [
       "0e7490",

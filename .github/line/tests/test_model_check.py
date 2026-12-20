@@ -20,13 +20,7 @@ import model_check  # noqa: E402
 import model_load  # noqa: E402
 
 MODEL = os.path.join(LINE, "model")
-GAPS = [
-    "intake is built and has no stage file yet",
-    "shape is built and has no stage file yet",
-    "understand/main: pin-agent reads intake-notes, which no actor leaves yet; intake is not modelled",
-    "understand/main: pin-agent reads proof, which no actor leaves yet; intake is not modelled",
-    "understand/main: pin-agent reads classification, which no actor leaves yet; intake is not modelled",
-]
+GAPS = ["shape is built and has no stage file yet"]
 
 
 class Consistency(unittest.TestCase):
@@ -38,6 +32,9 @@ class Consistency(unittest.TestCase):
         self.agent, self.sensor = self.part["actors"]
         self.gate = self.part["gate"]
         self.outcomes = self.gate["outcomes"]
+        self.intake = self.model["stages"]["intake"]["parts"][0]
+        self.admission = self.intake["gate"]["outcomes"]
+        self.item = self.model["item"]
 
     def problems(self):
         return model_check.consistency(self.model)[0]
@@ -118,29 +115,33 @@ class Consistency(unittest.TestCase):
             "understand/main: mutation-sensor and pin-agent each wait for what the other leaves"])
 
     def test_three_actors_do_not_wait_in_a_circle(self):
-        self.part["actors"].append({"name": "third", "kind": "job", "runs": "host", "reads": ["pin-report"], "leaves": "classification"})
+        self.model["facts"]["facts"]["extra"] = {"about": "Something more."}
+        self.agent["reads"].append("extra")
+        self.part["actors"].append({"name": "third", "kind": "job", "runs": "host", "reads": ["pin-report"], "leaves": "extra"})
         self.assertEqual(self.problems(), ["understand/main: mutation-sensor, pin-agent and third wait for each other in a circle"])
 
     def test_a_gap_names_every_earlier_stage_that_is_not_modelled(self):
-        self.model["line"]["stages"].insert(1, {"name": "triage"})
-        self.assertIn("understand/main: pin-agent reads proof, which no actor leaves yet; intake and triage are not modelled",
+        self.model["facts"]["facts"]["weather"] = {"about": "Rain or shine."}
+        self.agent["reads"].append("weather")
+        self.model["line"]["stages"][1:1] = [{"name": "triage"}, {"name": "sorting"}]
+        self.assertEqual(self.problems(), [])
+        self.assertIn("understand/main: pin-agent reads weather, which no actor leaves yet; triage and sorting are not modelled",
                       self.gaps())
 
     def test_a_fact_is_left_before_it_is_read(self):
         later = copy.deepcopy(self.part)
         later["part"] = "second"
-        later["actors"] = [{"name": "forecaster", "kind": "job", "runs": "host", "leaves": "proof"}]
+        later["actors"] = [{"name": "forecaster", "kind": "job", "runs": "host", "leaves": "forecast"}]
         self.model["stages"]["understand"]["parts"].append(later)
-        self.assertIn("understand/main: pin-agent reads proof, which is left later, by forecaster (understand/second)",
+        self.model["facts"]["facts"]["forecast"] = {"about": "What comes."}
+        self.agent["reads"].append("forecast")
+        self.assertIn("understand/main: pin-agent reads forecast, which is left later, by forecaster (understand/second)",
                       self.problems())
 
     def test_a_fact_nobody_leaves_is_a_problem_once_every_earlier_stage_is_modelled(self):
-        self.model["line"]["stages"] = self.model["line"]["stages"][1:]
-        self.part["starts-on"] = {"event": "item.filed"}
-        self.assertEqual(self.problems(), [
-            "understand/main: pin-agent reads intake-notes, which no actor leaves",
-            "understand/main: pin-agent reads proof, which no actor leaves",
-            "understand/main: pin-agent reads classification, which no actor leaves"])
+        self.model["facts"]["facts"]["weather"] = {"about": "Rain or shine."}
+        self.agent["reads"].append("weather")
+        self.assertEqual(self.problems(), ["understand/main: pin-agent reads weather, which no actor leaves"])
 
     def test_the_item_is_read_and_never_left(self):
         self.sensor["leaves"] = "item"
@@ -167,6 +168,28 @@ class Consistency(unittest.TestCase):
             "understand/main: understand-gate has the outcomes advance and return, "
             "and its rule pins-hold returns advance, return and stuck"])
 
+    def test_an_outcome_a_call_resumes_into_is_not_one_the_rule_returns(self):
+        self.assertNotIn("admitted", self.model["rules"]["rules"]["admission"]["returns"])
+        self.assertIn("admitted", self.admission)
+        self.assertEqual(self.problems(), [])
+
+    def test_an_outcome_is_returned_by_the_rule_or_resumed_into(self):
+        self.admission["waved-through"] = {"kind": "advance", "to": "understand"}
+        self.assertEqual(self.problems(), [
+            "intake/main: admission-gate has the outcome waved-through, which its rule admission does not return "
+            "and no call resumes into"])
+
+    def test_an_owner_is_assigned_only_when_a_person_gave_a_signal(self):
+        self.model["rules"]["rules"]["admission"]["returns"].append("admitted")
+        self.assertEqual(self.problems(), [
+            "intake/main: the outcome admitted assigns an owner, and the rule admission can return it with no person; "
+            "the owner is the person who gave the signal"])
+
+    def test_an_outcome_that_assigns_an_owner_is_one_a_call_resumes_into(self):
+        self.outcomes["advance"]["effects"].append({"assign-owner": True})
+        self.assertIn("understand/main: the outcome advance assigns an owner, and the rule pins-hold can return it with no person; "
+                      "the owner is the person who gave the signal", self.problems())
+
     def test_a_rule_the_model_has_is_used_by_a_gate(self):
         self.model["rules"]["rules"]["coin-toss"] = {"about": "Heads.", "reads": ["pins"], "returns": ["advance"], "script": "lib/x.py"}
         self.assertEqual(self.problems(), ["rules.yaml: no gate uses the rule coin-toss"])
@@ -191,7 +214,7 @@ class Consistency(unittest.TestCase):
 
     def test_a_return_goes_to_an_actor_of_its_part(self):
         self.outcomes["return"]["to"] = "spec-drafter"
-        self.assertEqual(self.problems(), ["understand/main: the outcome return goes back to spec-drafter, which is no actor of this part"])
+        self.assertEqual(self.problems(), ["understand/main: the outcome return goes back to spec-drafter, which is no actor of this part and no role"])
 
     def test_a_return_says_who_gets_the_work_back(self):
         del self.outcomes["return"]["to"]
@@ -236,9 +259,90 @@ class Consistency(unittest.TestCase):
                 del self.agent[key]
                 self.assertIn(f"understand/main: pin-agent is an agent and has no {key}", self.problems())
 
-    def test_an_agents_caps_are_turns_cost_and_seconds(self):
-        del self.agent["caps"]["usd"]
-        self.assertEqual(self.problems(), ["understand/main: pin-agent has no cap on usd"])
+    def test_an_agent_has_at_least_one_cap(self):
+        self.agent["caps"] = {}
+        self.assertEqual(self.problems(), ["understand/main: pin-agent is an agent and has no cap"])
+
+    # People: who may enter, who is called, and the signal that resumes
+
+    def test_an_item_enters_when_a_group_of_people_filed_it(self):
+        self.intake["enters-when"]["filed-by"] = "customers"
+        self.assertEqual(self.problems(), ["intake/main: is entered by an item that customers filed, and people.json has no such group"])
+
+    def test_an_item_enters_with_fields_the_item_has(self):
+        self.part["enters-when"]["has"] = ["owner", "budget"]
+        self.assertEqual(self.problems(), ["understand/main: is entered by an item that has budget, and item.yaml has no such field"])
+
+    def test_a_part_starts_on_an_event_the_item_has(self):
+        self.intake["starts-on"] = {"event": "item.closed"}
+        self.assertEqual(self.problems(), ["intake/main: starts on the event item.closed, and item.yaml has no such event"])
+
+    def test_a_part_starts_on_a_signal_the_item_has(self):
+        self.intake["starts-on"] = {"signal": "go"}
+        self.assertEqual(self.problems(), ["intake/main: starts on the signal go, and item.yaml has no such signal"])
+
+    def test_a_return_may_go_to_a_role_and_then_needs_no_round_limit(self):
+        self.assertEqual(self.admission["returned"], {"kind": "return", "to": "requester"})
+        self.admission["returned"]["to"] = "tech-lead"
+        self.assertEqual(self.problems(), [])
+
+    def test_a_call_names_a_role(self):
+        del self.admission["called"]["role"]
+        self.assertEqual(self.problems(), ["intake/main: the outcome called calls a person and does not say which role"])
+
+    def test_a_call_names_a_role_of_the_item_or_the_policy(self):
+        self.admission["called"]["role"] = "manager"
+        self.assertIn("intake/main: the outcome called calls manager, which is no role of the item or the policy", self.problems())
+
+    def test_a_role_picked_by_the_items_type_is_a_role_for_every_type(self):
+        self.model["policy"]["types"]["defect"]["admitted-by"] = "nobody"
+        self.assertIn("intake/main: the outcome called calls policy.types.{type}.admitted-by, "
+                      "which is nobody for the type defect, and that is no role", self.problems())
+
+    def test_a_role_picked_from_the_policy_is_in_the_policy_for_every_type(self):
+        del self.model["policy"]["types"]["technical"]["admitted-by"]
+        self.assertIn("intake/main: the outcome called calls policy.types.{type}.admitted-by, "
+                      "which policy.json does not have for the type technical", self.problems())
+
+    def test_a_role_is_picked_by_a_field_the_item_has(self):
+        self.admission["called"]["role"] = "policy.types.{colour}.admitted-by"
+        self.assertIn("intake/main: the outcome called calls policy.types.{colour}.admitted-by, and item.yaml has no field colour",
+                      self.problems())
+
+    def test_a_call_names_the_signal_that_resumes_the_item(self):
+        del self.admission["called"]["resume"]
+        self.assertIn("intake/main: the outcome called calls a person and names no signal that resumes the item", self.problems())
+
+    def test_a_call_is_resumed_by_a_signal_the_item_has(self):
+        self.admission["called"]["resume"]["signal"] = "go"
+        self.assertIn("intake/main: the outcome called is resumed by the signal go, and item.yaml has no such signal", self.problems())
+
+    def test_a_call_resumes_into_an_outcome_that_advances(self):
+        self.admission["called"]["resume"]["then"] = "returned"
+        self.assertEqual(self.problems(), [
+            "intake/main: admission-gate has the outcome admitted, which its rule admission does not return and no call resumes into",
+            "intake/main: the outcome called resumes into returned, which is not an outcome of this gate that advances"])
+
+    def test_the_role_called_is_the_role_that_may_give_the_signal(self):
+        self.item["signals"]["admit"]["by"] = "owner"
+        self.assertEqual(self.problems(), [
+            "intake/main: the outcome called calls policy.types.{type}.admitted-by, and the signal admit is given by owner"])
+
+    def test_a_signal_is_given_by_a_role(self):
+        self.item["signals"]["admit"]["by"] = "manager"
+        self.assertIn("item.yaml: the signal admit is given by manager, which is no role of the item or the policy", self.problems())
+
+    def test_a_signal_is_accepted_by_a_rule_the_model_has(self):
+        self.item["signals"]["admit"]["check"] = "nope"
+        self.assertIn("item.yaml: the signal admit is accepted by the rule nope, and rules.yaml has no such rule", self.problems())
+
+    def test_a_signal_the_item_has_is_used_by_a_part(self):
+        self.item["signals"]["nudge"] = {"about": "A poke.", "by": "owner", "check": "admit-role"}
+        self.assertEqual(self.problems(), ["item.yaml: no part uses the signal nudge"])
+
+    def test_a_mark_is_one_the_item_has(self):
+        self.admission["admitted"]["effects"] = [{"assign-owner": True}, {"mark": "blessed"}]
+        self.assertEqual(self.problems(), ["intake/main: the outcome admitted marks the item blessed, and item.yaml has no such mark"])
 
     def test_an_agent_writes_nothing(self):
         self.agent["may-write"] = ["src/"]
@@ -291,7 +395,22 @@ class RepeatedActors(unittest.TestCase):
         self.assertEqual(self.problems(), [])
 
     def test_a_plain_number_is_a_count(self):
+        self.model["policy"]["review"]["reviewers"] = 2
+        self.assertEqual(self.problems(), [])
+
+    def test_every_run_has_a_variant_of_its_own(self):
+        """More runs than variants is refused (Prem, 20 December 2026)."""
+        self.table["behavior-change"] = 3
+        self.assertEqual(self.problems(), [
+            "understand/main: reviewer runs up to 3 times and names 2 variants; it names a variant for every run"])
         self.model["policy"]["review"]["reviewers"] = 3
+        self.assertEqual(self.problems(), [
+            "understand/main: reviewer runs up to 3 times and names 2 variants; it names a variant for every run"])
+
+    def test_an_actor_with_one_vendor_may_run_any_number_of_times(self):
+        del self.reviewer["variants"]
+        self.reviewer["vendor"] = "codex"
+        self.model["policy"]["review"]["reviewers"] = 5
         self.assertEqual(self.problems(), [])
 
     def test_a_count_is_a_place_in_the_policy(self):
@@ -480,7 +599,7 @@ class CommandLine(unittest.TestCase):
     def test_a_consistent_model_exits_0_and_says_what_is_not_modelled_yet(self):
         p = self.run_check(MODEL)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(p.stdout.splitlines(), ["The model is consistent: 1 stage, 2 actors, 6 facts, 1 rule.",
+        self.assertEqual(p.stdout.splitlines(), ["The model is consistent: 2 stages, 5 actors, 6 facts, 3 rules.",
                                                  "Not modelled yet:"] + ["  " + g for g in GAPS])
 
     def copy_of_the_model(self):
@@ -488,6 +607,7 @@ class CommandLine(unittest.TestCase):
         os.makedirs(line)
         shutil.copytree(MODEL, os.path.join(line, "model"))
         shutil.copy(os.path.join(LINE, "policy.json"), line)
+        shutil.copy(os.path.join(LINE, "people.json"), line)
         return os.path.join(line, "model")
 
     def test_a_model_with_a_problem_exits_1_and_names_it(self):

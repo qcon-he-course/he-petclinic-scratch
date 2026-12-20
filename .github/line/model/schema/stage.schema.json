@@ -87,6 +87,9 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "filed-by": {
+                "type": "string"
               }
             }
           },
@@ -279,13 +282,11 @@
                     "resume": {
                       "type": "object",
                       "required": [
-                        "signal"
+                        "signal",
+                        "then"
                       ],
                       "properties": {
                         "signal": {
-                          "type": "string"
-                        },
-                        "check": {
                           "type": "string"
                         },
                         "then": {

@@ -16,11 +16,18 @@ This check reads the workflows and says where they do something else:
   writes       a job's job writes nothing. A gate's job writes to the repository only if
                an outcome publishes a fact, and then it may
   order        a job waits for the job that leaves what it reads
+  starts       a workflow starts on what its part starts on: the event, as the binding
+               says GitHub shows it; a label, when the part takes a signal; another
+               workflow, when the part starts on an advance
+  signals      a signal a part takes has a job, which holds no key and runs the script
+               of the rule that accepts the signal
   agents       the job starts the prompt and the vendor the model names, with the caps
-               and the tries the model names; the prompt and the result schema exist
+               and the tries the model names; the prompt and the result schema exist.
+               An agent names the caps the starter puts on its vendor, and no other
   runs         what the model says an agent runs is what the starter script does for its
                vendor, and the script holds the text that shows it
-  states       a stage the item enters or advances to has a label, and so has "stuck"
+  states       a stage the item enters or advances to has a label, and so have "stuck",
+               a return to a person, each role that is called, each signal and each mark
   files        a fact's schema and a rule's script exist, and a gate's job runs the
                script of its rule
 
@@ -35,7 +42,7 @@ import re
 
 import yaml
 
-from model_check import listed
+from model_check import listed, roles_of
 
 AGENT_CALL = re.compile(r"agent\.sh\s+([a-z]+)\s+([a-z-]+/[a-z-]+)")
 SECRET = re.compile(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)")
@@ -94,7 +101,8 @@ def number(text):
 def conformance(model, workflows, line_dir):
     """(problems, gaps): where the workflows depart from the model and its github binding."""
     binding, stages, policy = model["bindings"]["github"], model["stages"], model["policy"]
-    facts, rules = model["facts"]["facts"], model["rules"]["rules"]
+    facts, rules, signals_of_item = model["facts"]["facts"], model["rules"]["rules"], model["item"]["signals"]
+    triggers, labelled = binding["triggers"], binding["labels"]
     here, B = (lambda path: os.path.isfile(os.path.join(line_dir, path))), "bindings/github.yaml"
     starter = binding["starter"]
     script = ""
@@ -102,7 +110,7 @@ def conformance(model, workflows, line_dir):
         with open(os.path.join(line_dir, starter), encoding="utf-8") as f:
             script = f.read()
     problems, gaps = [], []
-    bound_problems, unbound, held, order, started, runs, labels, files = [], [], [], [], [], [], [], []
+    bound_problems, unbound, held, order, starts, started, runs, labels, files = [], [], [], [], [], [], [], [], []
     if not script:
         bound_problems.append(f"{B}: names the starter {starter}, and the line's folder has no such file")
 
@@ -147,7 +155,38 @@ def conformance(model, workflows, line_dir):
                 job_of[element] = job
         bound_problems += [f"{B}: {at} binds {e}, and the part has no actor or gate of that name"
                            for e in bound["jobs"] if e not in kinds]
-        claimed = set(bound["jobs"].values()) | ({door} if door else set())
+        taken = [o["resume"]["signal"] for o in gate["outcomes"].values() if o["kind"] == "call" and "resume" in o]
+        taken = list(dict.fromkeys(taken + [s for s in [part["starts-on"].get("signal")] if s]))
+        job_of_signal = {}
+        for signal in taken:
+            job = (bound.get("signals") or {}).get(signal)
+            if job is None:
+                bound_problems.append(f"{B}: {at} binds no job to the signal {signal}")
+            elif job not in jobs:
+                bound_problems.append(f"{B}: {at} binds the signal {signal} to the job {job}, and {name} has no such job")
+            else:
+                job_of_signal[signal] = job
+        claimed = set(bound["jobs"].values()) | set((bound.get("signals") or {}).values()) | ({door} if door else set())
+
+        # What starts the workflow
+        on = workflow.get(True) or workflow.get("on") or {}
+        on = on if isinstance(on, dict) else {}
+
+        def starts_on(trigger):
+            return trigger["activity"] in ((on.get(trigger["on-event"]) or {}).get("types") or [])
+
+        event, source = part["starts-on"].get("event"), part["starts-on"].get("advance-from")
+        if event is not None and event not in triggers["event"]:
+            bound_problems.append(f"{B}: no trigger for the event {event}, and {at} starts on it")
+        elif event is not None and not starts_on(triggers["event"][event]):
+            trigger = triggers["event"][event]
+            starts.append(f"{name}: does not start on {trigger['on-event']} {trigger['activity']}, and {at} starts on the event {event}")
+        if not starts_on(triggers["signal"]):
+            starts += [f"{name}: does not start on {triggers['signal']['on-event']} {triggers['signal']['activity']}, "
+                       f"and {at} takes the signal {signal}" for signal in taken]
+        if source is not None and triggers["advance"] not in on:
+            starts.append(f"{name}: cannot be started by another workflow, and {at} starts on an advance from "
+                          + listed(source if isinstance(source, list) else [source]))
         unbound += [f"{name}: the job {j} is bound to nothing in the model" for j in jobs if j not in claimed]
 
         # Keys, and what each job may do
@@ -220,6 +259,14 @@ def conformance(model, workflows, line_dir):
             if vendor is not None and agent.get("runs") != vendor["runs"]:
                 runs.append(f"{at}: {who} says it runs {agent.get('runs')}, "
                             f"and {starter} starts a {agent['vendor']} agent with {vendor['runs']}")
+            if vendor is not None:
+                missing = [c for c in vendor["caps"] if c not in agent.get("caps", {})]
+                extra = [c for c in agent.get("caps", {}) if c not in vendor["caps"]]
+                capped = f"{starter} caps a {agent['vendor']} agent on {listed(vendor['caps'])}"
+                if missing:
+                    started.append(f"{at}: {who} names no cap on {listed(missing)}, and {capped}")
+                if extra:
+                    started.append(f"{at}: {who} names a cap on {listed(extra)}, and {capped} alone")
             if who not in job_of:
                 continue
             job = job_of[who]
@@ -251,9 +298,16 @@ def conformance(model, workflows, line_dir):
         if rule is not None and gate["name"] in job_of and rule["script"] not in json.dumps(jobs[job_of[gate["name"]]]):
             files.append(f"{name}: {job_of[gate['name']]} does not run {rule['script']}, the script of its rule {gate['rule']}")
 
+        # The job of a signal runs the script of the rule that accepts it
+        for signal, job in job_of_signal.items():
+            check = signals_of_item.get(signal, {}).get("check")
+            if check in rules and rules[check]["script"] not in json.dumps(jobs[job]):
+                files.append(f"{name}: {job} does not run {rules[check]['script']}, "
+                             f"the script of the rule {check} that accepts the signal {signal}")
+
         # States: the labels the item needs
         have = policy.get("labels", {})
-        label = lambda s: binding["labels"]["stage"].replace("{stage}", s)  # noqa: E731
+        label = lambda s: labelled["stage"].replace("{stage}", s)  # noqa: E731
         entered = part["enters-when"]["stage"]
         if label(entered) not in have:
             labels.append(f"policy.json: no label {label(entered)}, and {at} is entered at {entered}")
@@ -263,8 +317,24 @@ def conformance(model, workflows, line_dir):
                 target = ref.split("/")[0]
                 if outcome["kind"] == "advance" and target != stage and label(target) not in have:
                     labels.append(f"policy.json: no label {label(target)}, and {at} advances the item to {target}")
-            if outcome["kind"] == "stuck" and binding["labels"]["stuck"] not in have:
-                labels.append(f"policy.json: no label {binding['labels']['stuck']}, and {at} has an outcome of the kind stuck")
+            if outcome["kind"] == "stuck" and labelled["stuck"] not in have:
+                labels.append(f"policy.json: no label {labelled['stuck']}, and {at} has an outcome of the kind stuck")
+            if outcome["kind"] == "return" and isinstance(to, str) and to not in {a["name"] for a in actors} \
+                    and labelled["return"] not in have:
+                labels.append(f"policy.json: no label {labelled['return']}, and {at} returns the item to a person")
+            if outcome["kind"] == "call" and "role" in outcome:
+                for role in roles_of(outcome["role"], policy):
+                    called = labelled["call"].replace("{role}", role)
+                    if called not in have:
+                        labels.append(f"policy.json: no label {called}, and {at} calls {role}")
+            for effect in outcome.get("effects", []):
+                if "mark" in effect and labelled["mark"].replace("{mark}", effect["mark"]) not in have:
+                    labels.append(f"policy.json: no label {labelled['mark'].replace('{mark}', effect['mark'])}, "
+                                  f"and {at} marks the item {effect['mark']}")
+        for signal in taken:
+            if labelled["signal"].replace("{signal}", signal) not in have:
+                labels.append(f"policy.json: no label {labelled['signal'].replace('{signal}', signal)}, "
+                              f"and {at} takes the signal {signal}")
 
     files += [f"facts.yaml: {f} names the schema {v['schema']}, and the line's folder has no such file"
               for f, v in facts.items() if "schema" in v and not here(v["schema"])]
@@ -277,5 +347,5 @@ def conformance(model, workflows, line_dir):
         if name not in used:
             (gaps if waiting else unbound).append(
                 f"{name} is bound to nothing in the model" + (" yet" if waiting else ""))
-    problems = bound_problems + unbound + held + order + started + runs + labels + files
+    problems = bound_problems + unbound + held + order + starts + started + runs + labels + files
     return problems, gaps

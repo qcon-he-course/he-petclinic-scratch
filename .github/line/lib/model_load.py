@@ -199,12 +199,12 @@ def load_schema(schema_dir, name):
 def load_model(folder, schema_dir=None, line_dir=None):
     """The whole model, or None and every problem in every file.
 
-    The model is {"line": …, "facts": …, "rules": …, "stages": {name: …}, "bindings":
-    {name: …}, "policy": …}: line.yaml, facts.yaml, rules.yaml, each stages/<name>.yaml
-    and each bindings/<name>.yaml of <folder>, every one held to its schema in
-    <schema_dir>, which is <folder>/schema unless given; and policy.json of <line_dir>,
-    the folder that holds <folder> unless given. The policy is the line's own file, and
-    the model refers to it."""
+    The model is {"line": …, "facts": …, "rules": …, "item": …, "stages": {name: …},
+    "bindings": {name: …}, "policy": …, "people": …}: line.yaml, facts.yaml, rules.yaml,
+    item.yaml, each stages/<name>.yaml and each bindings/<name>.yaml of <folder>, every
+    one held to its schema in <schema_dir>, which is <folder>/schema unless given; and
+    policy.json and people.json of <line_dir>, the folder that holds <folder> unless
+    given. Those two are the line's own files, and the model refers to them."""
     schema_dir = schema_dir or os.path.join(folder, "schema")
     model, problems = {"stages": {}}, []
 
@@ -218,17 +218,18 @@ def load_model(folder, schema_dir=None, line_dir=None):
         problems.extend(found)
         return data
 
-    for kind in ("line", "facts", "rules"):
+    for kind in ("line", "facts", "rules", "item"):
         model[kind] = read(kind, os.path.join(folder, kind + ".yaml"), kind + ".yaml")
-    policy = os.path.join(line_dir or os.path.dirname(os.path.abspath(folder)), "policy.json")
-    if not os.path.isfile(policy):
-        problems.append("policy.json: no such file")
-    else:
+    for name in ("policy", "people"):
+        path = os.path.join(line_dir or os.path.dirname(os.path.abspath(folder)), name + ".json")
+        if not os.path.isfile(path):
+            problems.append(f"{name}.json: no such file")
+            continue
         try:
-            with open(policy, encoding="utf-8") as f:
-                model["policy"] = json.load(f)
+            with open(path, encoding="utf-8") as f:
+                model[name] = json.load(f)
         except ValueError as e:
-            problems.append(f"policy.json: not JSON: {e}")
+            problems.append(f"{name}.json: not JSON: {e}")
     stages = os.path.join(folder, "stages")
     for entry in sorted(os.listdir(stages)) if os.path.isdir(stages) else []:
         name, stem = f"stages/{entry}", entry.rsplit(".", 1)[0]

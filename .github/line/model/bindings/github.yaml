@@ -9,24 +9,66 @@ tracker: github-issues
 # do, so what the model says an agent runs is checked against this script.
 starter: lib/agent.sh
 
+# "shown-by" is text the starter must hold for what is said of the vendor to be true.
+# "caps" are the limits the starter puts on a run of that vendor.
 vendors:
   # Claude Code is started with no shell and no way to write: it reads files and
-  # returns a result. "shown-by" is text the starter must hold for that to be true.
+  # returns a result.
   claude:
     secret: ANTHROPIC_API_KEY
     runs: none
     shown-by:
       - "--bare"
       - '--disallowedTools "Bash" "Edit" "Write"'
+    caps: [turns, usd, seconds]
+
+  # Codex reads files through shell commands, in a sandbox that cannot write and has
+  # no network, and with every variable named like a key taken out of what a command
+  # sees. The starter gives it a time cap and no cap on turns or cost.
+  codex:
+    secret: OPENAI_API_KEY
+    runs: sandbox
+    shown-by:
+      - "--sandbox read-only"
+      - "shell_environment_policy.ignore_default_excludes=false"
+    caps: [seconds]
+
+# What starts a workflow: an event on the item, a signal from a person, which is a
+# label they add, or the gate of the part before, which starts the next workflow.
+triggers:
+  event:
+    item.filed:
+      on-event: issues
+      activity: opened
+  signal:
+    on-event: issues
+    activity: labeled
+  advance: workflow_dispatch
 
 # The item's state is its labels. policy.json holds each label's color and words.
 labels:
   stage: "stage:{stage}"
   stuck: stuck
+  call: "called:{role}"
+  return: returned
+  signal: "{signal}"
+  mark: "{mark}"
 
 # One part of a stage is one workflow. The door is the job that lets the item in:
-# it is what a part's "enters-when" becomes. Every actor and the gate is one job.
+# it is what a part's "enters-when" becomes. Every actor and the gate is one job,
+# and so is the check that accepts a signal.
 parts:
+  intake/main:
+    workflow: line-intake.yml
+    door: door
+    jobs:
+      intake-agent: intake-agent
+      intake-check: intake-check
+      classifier: classifier
+      admission-gate: admission-gate
+    signals:
+      admit: admit
+
   understand/main:
     workflow: line-understand.yml
     door: door

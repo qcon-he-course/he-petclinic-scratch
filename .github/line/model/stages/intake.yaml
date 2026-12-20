@@ -1,0 +1,95 @@
+# Intake, the first stage: an idea becomes an item the team may work on, or goes
+# back to the person who filed it.
+stage: intake
+about: >-
+  Prepare a filed idea for the person who admits it: is it one idea, what does the
+  team call its words, is it a duplicate, and is its type right.
+
+parts:
+  - part: main
+    evidence:
+      status: ran
+      run: "45193567384"
+      note: >-
+        PC-303 as item 12, on 23 November 2026: every job passed on the first run,
+        and the gate called the product owner. He admitted it in run 45194291350.
+
+    starts-on:
+      event: item.filed
+
+    # Anyone may file an issue in a public repository, and each item starts two
+    # agents that hold a key. So only an item from a named requester enters.
+    enters-when:
+      stage: intake
+      filed-by: requesters
+
+    # The three read only the item, so they run side by side.
+    actors:
+      # It reads the constitution only: the glossary and the decision records.
+      - name: intake-agent
+        kind: agent
+        vendor: claude
+        runs: none
+        caps:
+          turns: 40
+          usd: 1
+          seconds: 600
+        tries: 2
+        prompt: intake/intake-agent.md
+        result-schema: intake/intake-agent.schema.json
+        reads: [item]
+        leaves: intake-notes
+
+      # It runs the failing test that came with the item, if one came, and writes none.
+      - name: intake-check
+        kind: job
+        runs: host
+        reads: [item]
+        leaves: proof
+
+      # Another vendor than the intake agent, so that its view of the type is its own.
+      # The starter gives a Codex agent a time cap and no cap on turns or cost.
+      - name: classifier
+        kind: agent
+        vendor: codex
+        runs: sandbox
+        caps:
+          seconds: 600
+        tries: 2
+        prompt: intake/classifier.md
+        result-schema: intake/classifier.schema.json
+        reads: [item]
+        leaves: classification
+
+    gate:
+      name: admission-gate
+      rule: admission
+      reads: [intake-notes, proof, classification]
+      outcomes:
+        # An actor left no result. A missing result is a failed check.
+        stuck:
+          kind: stuck
+
+        # More than one idea, a duplicate, or a question only the requester can answer.
+        returned:
+          kind: return
+          to: requester
+
+        # The rule never returns this outcome. A person admits every item, with no
+        # exception, so the item gets here only when the person called gives the
+        # signal. That person is the owner.
+        admitted:
+          kind: advance
+          to: understand
+          effects:
+            - assign-owner: true
+            - mark: admitted
+
+        # Every item that is ready waits for the person whose role admits its type.
+        # Their signal admits the item, and they own it from there.
+        called:
+          kind: call
+          role: "policy.types.{type}.admitted-by"
+          resume:
+            signal: admit
+            then: admitted

@@ -12,9 +12,12 @@ parts:
       run: "45199124585"
       note: >-
         PC-303 as item 12, on 23 November 2026. Nine pins, six written and three
-        cited, passed in the first round.
+        cited, passed in the first round of this run, which the owner started by
+        hand. Before it the item went stuck: in runs 45197272937, 45197608484 and
+        45198071182 the check refused the agent's result three times, each time
+        for a quote that was too short or not at the place it cited.
 
-    # Intake's gate, or the person who admits the item, starts this part.
+    # The person who admits the item starts this part.
     starts-on:
       advance-from: intake
     enters-when:

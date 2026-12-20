@@ -342,6 +342,7 @@ class LoadModel(unittest.TestCase):
         line = os.path.join(tempfile.mkdtemp(), "line")
         os.makedirs(line)
         shutil.copy(os.path.join(LINE, "policy.json"), line)
+        shutil.copy(os.path.join(LINE, "people.json"), line)
         folder = os.path.join(line, "model")
         shutil.copytree(MODEL, folder)
         return folder
@@ -357,10 +358,12 @@ class LoadModel(unittest.TestCase):
     def test_this_repositorys_model_loads_with_no_problem(self):
         model, problems = model_load.load_model(MODEL)
         self.assertEqual(problems, [])
-        self.assertEqual(sorted(model), ["bindings", "facts", "line", "policy", "rules", "stages"])
+        self.assertEqual(sorted(model), ["bindings", "facts", "item", "line", "people", "policy", "rules", "stages"])
+        self.assertEqual(model["people"]["requesters"], ["premanandc"])
+        self.assertEqual(sorted(model["item"]["signals"]), ["admit"])
         self.assertEqual(model["bindings"]["github"]["parts"]["understand/main"]["workflow"], "line-understand.yml")
         self.assertEqual(model["policy"]["understand"]["max-rounds"], 3)
-        self.assertEqual(sorted(model["stages"]), ["understand"])
+        self.assertEqual(sorted(model["stages"]), ["intake", "understand"])
         self.assertEqual(model["stages"]["understand"]["stage"], "understand")
 
     def test_a_folder_with_no_line_file_is_a_problem(self):
@@ -391,6 +394,16 @@ class LoadModel(unittest.TestCase):
         folder = self.copy_of_the_model()
         os.remove(os.path.join(os.path.dirname(folder), "policy.json"))
         self.assertEqual(model_load.load_model(folder), (None, ["policy.json: no such file"]))
+
+    def test_the_people_beside_the_model_folder_are_part_of_the_model(self):
+        folder = self.copy_of_the_model()
+        os.remove(os.path.join(os.path.dirname(folder), "people.json"))
+        self.assertEqual(model_load.load_model(folder), (None, ["people.json: no such file"]))
+
+    def test_a_model_has_an_item_file(self):
+        folder = self.copy_of_the_model()
+        os.remove(os.path.join(folder, "item.yaml"))
+        self.assertEqual(model_load.load_model(folder), (None, ["item.yaml: no such file"]))
 
     def test_a_policy_that_is_not_json_is_a_problem(self):
         folder = self.copy_of_the_model()

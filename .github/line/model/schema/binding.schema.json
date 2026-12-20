@@ -7,6 +7,7 @@
     "tracker",
     "starter",
     "vendors",
+    "triggers",
     "labels",
     "parts"
   ],
@@ -27,7 +28,8 @@
         "required": [
           "secret",
           "runs",
-          "shown-by"
+          "shown-by",
+          "caps"
         ],
         "properties": {
           "secret": {
@@ -45,7 +47,64 @@
             "items": {
               "type": "string"
             }
+          },
+          "caps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "turns",
+                "usd",
+                "seconds"
+              ]
+            }
           }
+        }
+      }
+    },
+    "triggers": {
+      "type": "object",
+      "required": [
+        "event",
+        "signal",
+        "advance"
+      ],
+      "properties": {
+        "event": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "on-event",
+              "activity"
+            ],
+            "properties": {
+              "on-event": {
+                "type": "string"
+              },
+              "activity": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "signal": {
+          "type": "object",
+          "required": [
+            "on-event",
+            "activity"
+          ],
+          "properties": {
+            "on-event": {
+              "type": "string"
+            },
+            "activity": {
+              "type": "string"
+            }
+          }
+        },
+        "advance": {
+          "type": "string"
         }
       }
     },
@@ -53,13 +112,29 @@
       "type": "object",
       "required": [
         "stage",
-        "stuck"
+        "stuck",
+        "call",
+        "return",
+        "signal",
+        "mark"
       ],
       "properties": {
         "stage": {
           "type": "string"
         },
         "stuck": {
+          "type": "string"
+        },
+        "call": {
+          "type": "string"
+        },
+        "return": {
+          "type": "string"
+        },
+        "signal": {
+          "type": "string"
+        },
+        "mark": {
           "type": "string"
         }
       }
@@ -80,6 +155,12 @@
             "type": "string"
           },
           "jobs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "signals": {
             "type": "object",
             "additionalProperties": {
               "type": "string"

@@ -255,25 +255,43 @@ class Gate(unittest.TestCase):
             self.assertIn(said, words)
             self.assertIn("@ana", words)
 
-    def test_only_a_confirmed_defect_is_admitted_alone(self):
+    def test_the_gate_admits_nothing_alone(self):
+        """A person admits every item, with no exception (Prem, 20 December 2026). A defect whose
+        attached test fails as claimed was the one class the gate used to admit with no person."""
         defect = an_item("defect")
-        self.assertEqual(self.decide(defect, results(outcome="fails as claimed", kind="defect"))[0], "admitted")
-        self.assertEqual(self.decide(defect, results(outcome="nothing to run", kind="defect"))[0], "called")
-        self.assertEqual(self.decide(defect, results(outcome="passes", kind="defect"))[0], "called")
-        self.assertEqual(self.decide(defect, results(outcome="fails as claimed", kind="behavior-change", agrees=False))[0], "called")
         reverses = agent_result(reversed_decisions=[{"decision": "A1", "where": "docs", "why": "w"}])
-        self.assertEqual(self.decide(defect, results(reverses, outcome="fails as claimed", kind="defect"))[0], "called")
+        for res in (results(outcome="fails as claimed", kind="defect"),
+                    results(outcome="nothing to run", kind="defect"),
+                    results(outcome="passes", kind="defect"),
+                    results(outcome="fails as claimed", kind="behavior-change", agrees=False),
+                    results(reverses, outcome="fails as claimed", kind="defect")):
+            outcome, role, words = self.decide(defect, res)
+            self.assertEqual((outcome, role), ("called", "product-owner"))
+            self.assertIn("add the label `admit`", words)
+
+    def test_a_confirmed_defect_is_put_to_the_person_with_its_proof(self):
+        words = self.decide(an_item("defect"), results(outcome="fails as claimed", kind="defect"))[2]
+        self.assertIn("Proof: fails as claimed.", words)
+        self.assertNotIn("alone", words)
+
+    def test_the_gate_assigns_no_owner(self):
+        effects = self.run_gate(results(outcome="fails as claimed", kind="defect"), it=an_item("defect"))
+        self.assertEqual((effects["assign"], effects["add"]), ([], ["called:product-owner"]))
+        self.assertNotIn("stage:intake", effects["remove"])
+
+    def test_the_policy_names_no_class_the_gate_admits_alone(self):
+        self.assertNotIn("admitted-alone", POLICY)
 
     def test_a_disagreement_is_shown_to_the_person_and_the_requesters_choice_stands(self):
         outcome, role, words = self.decide(res=results(kind="technical", agrees=False))
         self.assertEqual((outcome, role), ("called", "product-owner"))
         self.assertIn("reads it as Technical", words)
 
-    def run_gate(self, res, whys=None):
+    def run_gate(self, res, whys=None, it=None):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(f"{d}/inputs")
             os.makedirs(f"{d}/results")
-            dump(f"{d}/inputs/item.json", an_item())
+            dump(f"{d}/inputs/item.json", it or an_item())
             dump(f"{d}/inputs/items.json", [])
             for box, r in res.items():
                 dump(f"{d}/results/{box}.json", r)

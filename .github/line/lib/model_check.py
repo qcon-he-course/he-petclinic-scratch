@@ -14,7 +14,14 @@ Consistent means:
   the line     a stage is named once; a stage file belongs to a stage the line names,
                and a proposed stage has none; a stage names a part once
   a part       starts on one thing, an advance from a stage the line names, an event
-               or a signal; is entered at a stage the line names
+               or a signal of item.yaml; is entered at a stage the line names, by an
+               item that has fields of item.yaml and that a group of people.json filed
+  people       a return goes to an actor of its part, with a round limit, or to a role.
+               A call names a role and the signal that resumes the item into an outcome
+               that advances; the role called is the role that may give the signal. A
+               role is the item's, the policy's, or a place in the policy picked by the
+               item's type. Every signal has a rule that accepts it and a part that
+               uses it. A mark is one item.yaml has
   side by side an advance may fork to several parts, and a part may join several: a
                fork and its join name two or more parts of their own stage, each once.
                Parts side by side publish different facts, and none reads what another
@@ -22,18 +29,22 @@ Consistent means:
   several runs an actor may run a number of times, named as a place in the policy: a
                count, or a table of counts by tier or by type that covers every one.
                It then leaves a list, a fact marked many. An agent that runs several
-               times names one vendor, or variants, a vendor for each run
+               times names one vendor, or variants: a vendor for each run, and no
+               fewer variants than its largest count
   facts        every fact read or left is in facts.yaml, and every fact there is read
                or left; one actor leaves a fact; a fact is left before it is read, by
                an actor of the same part or of an earlier one; no actor reads what it
                leaves, and no two wait for each other; nobody leaves the item
   gates        a gate's rule is in rules.yaml, and every rule there has a gate; the
-               gate reads what its rule reads and has the outcomes its rule returns
+               gate reads what its rule reads and has the outcomes its rule returns,
+               and beside them only an outcome a call resumes into. An outcome that
+               assigns an owner is one the rule cannot return: a person's signal
+               reaches it, and that person is the owner
   outcomes     a part can advance; an advance names a stage of the line; a return
                names an actor of its part and a round limit, which is a place in
                policy.json that holds a whole number; an effect names a fact
   actors       an actor is named once in its part. An agent holds a key: it says its
-               vendor, caps, tries, prompt, result schema and what it leaves, it runs
+               vendor, at least one cap, tries, prompt, result schema and what it leaves, it runs
                none or sandbox, and it writes nothing. A job calls no model: it runs
                on the host, says what it leaves, and has nothing of an agent's.
 
@@ -41,13 +52,13 @@ A stage the line calls built that has no stage file yet is a gap. So is a fact t
 nobody leaves while a stage before its reader is not modelled.
 """
 import os
+import re
 import sys
 
 import model_load
 
 AGENT_NEEDS = ("vendor", "runs", "caps", "tries", "prompt", "result-schema", "leaves")
 AGENT_ONLY = ("vendor", "variants", "caps", "tries", "prompt", "result-schema")
-CAPS = ("turns", "usd", "seconds")
 WRITES = ("may-write",)
 STARTS = ("advance-from", "event", "signal")
 
@@ -82,7 +93,8 @@ def actor_problems(at, actor):
             out.append(f"{at}: {name} names a vendor and variants; it names one or the other")
         if "variants" in actor and "times" not in actor:
             out.append(f"{at}: {name} has variants and runs once; variants are for an actor with times")
-        out += [f"{at}: {name} has no cap on {k}" for k in CAPS if "caps" in actor and k not in actor["caps"]]
+        if actor.get("caps") == {}:
+            out.append(f"{at}: {name} is an agent and has no cap")
         if actor.get("runs") == "host":
             out.append(f"{at}: {name} is an agent and holds a key, so it runs none or sandbox; it says host")
         out += [f"{at}: {name} is an agent and writes nothing; it has {k}" for k in WRITES if k in actor]
@@ -92,6 +104,38 @@ def actor_problems(at, actor):
         if actor.get("runs", "host") != "host":
             out.append(f"{at}: {name} is a job, and a job runs on the host; it says {actor['runs']}")
     return out
+
+
+def role_problems(ref, item, policy):
+    """Why <ref> names no role, each reason starting with the reference; [] when it names one.
+
+    A role is one of the item's (requester, owner), one of the policy's, or a place in the
+    policy picked by the item's type, as policy.types.{type}.admitted-by: then the place
+    holds a role for every type."""
+    roles = set(item["roles"]) | set(policy.get("roles", {}))
+    if not ref.startswith("policy."):
+        return [] if ref in roles else [f"{ref}, which is no role of the item or the policy"]
+    fields = re.findall(r"\{([^}]*)\}", ref)
+    if fields and fields[0] not in item["fields"]:
+        return [f"{ref}, and item.yaml has no field {fields[0]}"]
+    if fields != ["type"]:
+        return [f"{ref}; a role in the policy is picked by the item's type, as policy.types.{{type}}.admitted-by"]
+    out = []
+    for kind in policy.get("types", {}):
+        value = in_policy(policy, ref.replace("{type}", kind))
+        if value is None:
+            out.append(f"{ref}, which policy.json does not have for the type {kind}")
+        elif value not in roles:
+            out.append(f"{ref}, which is {value} for the type {kind}, and that is no role")
+    return out
+
+
+def roles_of(ref, policy):
+    """The roles a role reference can name: itself, or each role the policy holds at that place for a type."""
+    if not ref.startswith("policy."):
+        return [ref]
+    found = [in_policy(policy, ref.replace("{type}", kind)) for kind in policy.get("types", {})]
+    return list(dict.fromkeys(v for v in found if isinstance(v, str)))
 
 
 def whole(value):
@@ -126,6 +170,17 @@ def times_problems(at, actor, policy):
     return out
 
 
+def variant_problems(at, actor, policy):
+    """Every run has a variant of its own: the largest count is no more than the variants named."""
+    value = in_policy(policy, actor["times"]) if actor["times"].startswith("policy.") else None
+    counts = [v for k, v in value.items() if k != "by"] if isinstance(value, dict) else [value]
+    most = max([c for c in counts if whole(c)], default=0)
+    if most > len(actor["variants"]):
+        return [f"{at}: {actor['name']} runs up to {most} times and names {len(actor['variants'])} variants; "
+                "it names a variant for every run"]
+    return []
+
+
 def several(value):
     """The parts a fork or a join names, when it names a list."""
     return list(dict.fromkeys(value)) if isinstance(value, list) else []
@@ -158,8 +213,8 @@ def circles(actors, leaver):
 def consistency(model):
     """(problems, gaps) of a model that model_load.load_model read."""
     line, facts, rules = model["line"], model["facts"]["facts"], model["rules"]["rules"]
-    stages, policy = model["stages"], model["policy"]
-    problems, gaps = [], []
+    stages, policy, item, people = model["stages"], model["policy"], model["item"], model["people"]
+    problems, gaps, used_signals = [], [], set()
     names = [s["name"] for s in line["stages"]]
     proposed = {s["name"] for s in line["stages"] if s.get("proposed")}
 
@@ -234,13 +289,26 @@ def consistency(model):
             problems.append(f"{at}: starts on an advance from {source}, and {source.split('/')[0]} has no such part")
         if part["enters-when"]["stage"] not in names:
             problems.append(f"{at}: is entered at the stage {part['enters-when']['stage']}, and line.yaml names no such stage")
+        event, signal = part["starts-on"].get("event"), part["starts-on"].get("signal")
+        if event is not None and event not in item["events"]:
+            problems.append(f"{at}: starts on the event {event}, and item.yaml has no such event")
+        if signal is not None:
+            used_signals.add(signal)
+            if signal not in item["signals"]:
+                problems.append(f"{at}: starts on the signal {signal}, and item.yaml has no such signal")
+        group = part["enters-when"].get("filed-by")
+        if group is not None and group not in people:
+            problems.append(f"{at}: is entered by an item that {group} filed, and people.json has no such group")
+        problems += [f"{at}: is entered by an item that has {f}, and item.yaml has no such field"
+                     for f in part["enters-when"].get("has", []) if f not in item["fields"]]
 
         # Actors
         problems += [f"{at}: two actors are named {n}" for n in twice([a["name"] for a in actors])]
         for actor in actors:
             problems += actor_problems(at, actor)
             if "times" in actor:
-                problems += times_problems(at, actor, policy)
+                found = times_problems(at, actor, policy)
+                problems += found or (variant_problems(at, actor, policy) if "variants" in actor and actor["kind"] == "agent" else [])
 
         # Facts: left, then read
         before = [n for n in names[:names.index(stage)] if n in missing] if stage in names else []
@@ -292,9 +360,18 @@ def consistency(model):
             if set(gate["reads"]) != set(rule["reads"]):
                 problems.append(f"{at}: {gate['name']} reads {listed(gate['reads'])}, "
                                 f"and its rule {gate['rule']} reads {listed(rule['reads'])}")
-            if set(outcomes) != set(rule["returns"]):
+            resumed = {o["resume"]["then"] for o in outcomes.values() if o["kind"] == "call" and "resume" in o}
+            extra = [o for o in outcomes if o not in rule["returns"] and o not in resumed]
+            if not set(rule["returns"]) <= set(outcomes):
                 problems.append(f"{at}: {gate['name']} has the outcomes {listed(outcomes)}, "
                                 f"and its rule {gate['rule']} returns {listed(rule['returns'])}")
+            elif extra:
+                problems.append(f"{at}: {gate['name']} has the outcome{'s' if len(extra) > 1 else ''} {listed(extra)}, "
+                                f"which its rule {gate['rule']} does not return and no call resumes into")
+            problems += [f"{at}: the outcome {o} assigns an owner, and the rule {gate['rule']} can return it with no person; "
+                         "the owner is the person who gave the signal"
+                         for o, outcome in outcomes.items()
+                         if o in rule["returns"] and any("assign-owner" in e for e in outcome.get("effects", []))]
 
         # Outcomes
         if not any(o["kind"] == "advance" for o in outcomes.values()):
@@ -321,15 +398,17 @@ def consistency(model):
                 elif part_missing(to):
                     problems.append(f"{the} goes to {to}, and {to.split('/')[0]} has no such part")
             elif outcome["kind"] == "return":
+                to_role = isinstance(to, str) and to not in here and not role_problems(to, item, policy)
                 if to is None:
                     problems.append(f"{the} returns the work and does not say to whom")
                 elif isinstance(to, list):
                     problems.append(f"{the} goes back to {listed(to)}; a return names one actor")
-                elif to not in here:
-                    problems.append(f"{the} goes back to {to}, which is no actor of this part")
+                elif to not in here and not to_role:
+                    problems.append(f"{the} goes back to {to}, which is no actor of this part and no role")
                 limit = outcome.get("max-rounds")
                 if limit is None:
-                    problems.append(f"{the} has no round limit")
+                    if not to_role:
+                        problems.append(f"{the} has no round limit")
                 elif not limit.startswith("policy."):
                     problems.append(f"{the} has the round limit {limit}; name a place in the policy, as policy.understand.max-rounds")
                 else:
@@ -338,7 +417,27 @@ def consistency(model):
                         problems.append(f"{the} has the round limit {limit}, which policy.json does not have")
                     elif not isinstance(value, int) or isinstance(value, bool):
                         problems.append(f"{the} has the round limit {limit}, which is not a whole number in policy.json")
+            if outcome["kind"] == "call":
+                role, resume = outcome.get("role"), outcome.get("resume")
+                if role is None:
+                    problems.append(f"{the} calls a person and does not say which role")
+                else:
+                    problems += [f"{the} calls {reason}" for reason in role_problems(role, item, policy)]
+                if resume is None:
+                    problems.append(f"{the} calls a person and names no signal that resumes the item")
+                else:
+                    signal = resume["signal"]
+                    used_signals.add(signal)
+                    if signal not in item["signals"]:
+                        problems.append(f"{the} is resumed by the signal {signal}, and item.yaml has no such signal")
+                    elif role is not None and item["signals"][signal]["by"] != role:
+                        problems.append(f"{the} calls {role}, and the signal {signal} is given by {item['signals'][signal]['by']}")
+                    if outcomes.get(resume["then"], {}).get("kind") != "advance":
+                        problems.append(f"{the} resumes into {resume['then']}, which is not an outcome of this gate that advances")
             for effect in outcome.get("effects", []):
+                for key in ("mark", "unmark"):
+                    if key in effect and effect[key] not in item["marks"]:
+                        problems.append(f"{the} {key}s the item {effect[key]}, and item.yaml has no such mark")
                 if "publish" in effect:
                     used_facts.add(effect["publish"])
                     if effect["publish"] not in facts:
@@ -359,6 +458,15 @@ def consistency(model):
                     said = f"{first} and {second} run side by side and both publish {fact}"
                     if said not in problems:
                         problems.append(said)
+
+    # Signals: who may give each, and the rule that accepts it
+    for name, signal in item["signals"].items():
+        problems += [f"item.yaml: the signal {name} is given by {reason}" for reason in role_problems(signal["by"], item, policy)]
+        used_rules.add(signal["check"])
+        if signal["check"] not in rules:
+            problems.append(f"item.yaml: the signal {name} is accepted by the rule {signal['check']}, and rules.yaml has no such rule")
+        if name not in used_signals:
+            problems.append(f"item.yaml: no part uses the signal {name}")
 
     problems += [f"facts.yaml: no actor or gate reads or leaves the fact {f}" for f in facts if f not in used_facts and f != "item"]
     problems += [f"rules.yaml: no gate uses the rule {r}" for r in rules if r not in used_rules]

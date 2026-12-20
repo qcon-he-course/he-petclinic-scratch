@@ -183,9 +183,6 @@
                     "type": "string"
                   }
                 },
-                "session-check": {
-                  "type": "string"
-                },
                 "times": {
                   "type": "string"
                 },
@@ -198,6 +195,9 @@
                       "codex"
                     ]
                   }
+                },
+                "hands-over-on": {
+                  "type": "string"
                 }
               }
             }
@@ -301,6 +301,9 @@
           }
         }
       }
+    },
+    "partial": {
+      "type": "boolean"
     }
   }
 }

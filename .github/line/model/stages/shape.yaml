@@ -1,0 +1,70 @@
+# Shape, the third stage of the line: the item's owner decides how the idea should
+# behave, a spec is drafted from the decisions and reviewed, and the owner refines it.
+#
+# This file describes part one. Parts two and three are built and not described here
+# yet, so the file says partial.
+stage: shape
+partial: true
+about: >-
+  Turn an admitted, pinned idea into a spec its owner has decided, read and marked
+  ready.
+
+parts:
+  # Part one: the owner decides, in an attended session on their own computer. The
+  # orchestrator does nothing until the owner gives the signal.
+  - part: decide
+    evidence:
+      status: ran
+      run: "45209935534"
+      note: >-
+        PC-303 as item 12, on 23 November 2026: 13 decisions and one glossary
+        term. The commit check passed and started the draft. An earlier run that
+        day, 45207236491, also passed: the workflow then had no step that starts
+        the draft. A third, 45576781143 on 25 November, accepted the owner's
+        answer to the question that had parked the draft.
+
+    # Understand's gate moves the item here. Nothing starts: the item waits for
+    # its owner.
+    starts-on:
+      advance-from: understand
+    enters-when:
+      stage: shape
+      has: [owner]
+
+    actors:
+      # The owner's assistant, with the owner's own key, on the owner's computer.
+      # It asks in rounds and writes each decision down. It may change these paths
+      # on the item's branch and no other. The session runs the rule that accepts
+      # the signal before each commit, and a person can skip it there. The
+      # orchestrator runs it again on the pushed branch, where nobody can.
+      - name: owner-session
+        kind: assistant
+        for: owner
+        skill: shape/refine-item
+        may-write:
+          - "openspec/changes/item-{item}/decisions.md"
+          - GLOSSARY.md
+          - "docs/adr/*.md"
+        reads: [item, intake-notes, pins, pin-report]
+        leaves: decisions
+        hands-over-on: answered
+
+    # The gate is the check of the signal: one job accepts the signal and judges
+    # the branch.
+    gate:
+      name: commit-check
+      rule: decisions-hold
+      reads: [item, decisions]
+      outcomes:
+        # The decisions are listed on the item, and a spec is drafted from them.
+        accepted:
+          kind: advance
+          to: shape/draft
+          effects:
+            - mark: answered
+
+        # The signal is taken back, with the reasons. The change goes back to the
+        # session.
+        refused:
+          kind: return
+          to: owner

@@ -360,10 +360,10 @@ class LoadModel(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(sorted(model), ["bindings", "facts", "item", "line", "people", "policy", "rules", "stages"])
         self.assertEqual(model["people"]["requesters"], ["premanandc"])
-        self.assertEqual(sorted(model["item"]["signals"]), ["admit"])
+        self.assertEqual(sorted(model["item"]["signals"]), ["admit", "answered"])
         self.assertEqual(model["bindings"]["github"]["parts"]["understand/main"]["workflow"], "line-understand.yml")
         self.assertEqual(model["policy"]["understand"]["max-rounds"], 3)
-        self.assertEqual(sorted(model["stages"]), ["intake", "understand"])
+        self.assertEqual(sorted(model["stages"]), ["intake", "shape", "understand"])
         self.assertEqual(model["stages"]["understand"]["stage"], "understand")
 
     def test_a_folder_with_no_line_file_is_a_problem(self):

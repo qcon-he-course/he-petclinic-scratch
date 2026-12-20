@@ -30,3 +30,17 @@ rules:
     reads: [pins, pin-report]
     returns: [advance, return, stuck]
     script: lib/understand_gate.py
+
+  # Accepts the signal "answered", and is the rule of Shape's first gate. It runs
+  # twice: in the session before each commit, on what is staged, and in the
+  # orchestrator on every commit of the pushed branch.
+  decisions-hold:
+    about: >-
+      The person who gave the signal is the item's owner, the item is at Shape with
+      no reviewed draft, every commit since Understand's pins changes only the
+      decisions log, the glossary and decision records, each is well formed, and
+      no question is open.
+    reads: [item, decisions]
+    returns: [accepted, refused]
+    script: lib/shape_answered.py
+    in-session: lib/session_check.py

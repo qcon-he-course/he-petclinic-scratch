@@ -21,18 +21,23 @@ This check reads the workflows and says where they do something else:
                workflow, when the part starts on an advance
   signals      a signal a part takes has a job, which holds no key and runs the script
                of the rule that accepts the signal
+  sessions     an assistant runs in no workflow, so it has no job, and no other workflow
+               starts its part: the workflow starts on the signal it hands over on. Its
+               skill exists. The binding names what starts a session, and that script
+               holds the skill's name and the script the session runs for the rule
   agents       the job starts the prompt and the vendor the model names, with the caps
                and the tries the model names; the prompt and the result schema exist.
                An agent names the caps the starter puts on its vendor, and no other
   runs         what the model says an agent runs is what the starter script does for its
                vendor, and the script holds the text that shows it
   states       a stage the item enters or advances to has a label, and so have "stuck",
-               a return to a person, each role that is called, each signal and each mark
-  files        a fact's schema and a rule's script exist, and a gate's job runs the
+               a return to a person, each role that is called, each signal and each mark.
+               A refused signal needs none: its own label is taken off again
+  files        a fact's schema and a rule's scripts exist, and a gate's job runs the
                script of its rule
 
-A workflow that no part is bound to is a gap while a built stage has no stage file,
-and a problem after that. An actor that runs a number of times, and a fork or a join,
+A workflow that no part is bound to is a gap while a built stage has no stage file or
+a stage file says partial, and a problem after that. An actor that runs a number of times, and a fork or a join,
 are in the model and no workflow has one yet: they are bound like any other, and
 what is special to them is listed as a gap and not read.
 """
@@ -113,6 +118,12 @@ def conformance(model, workflows, line_dir):
     bound_problems, unbound, held, order, starts, started, runs, labels, files = [], [], [], [], [], [], [], [], []
     if not script:
         bound_problems.append(f"{B}: names the starter {starter}, and the line's folder has no such file")
+    session, session_text = binding.get("session-starter"), ""
+    if session is not None and here(session):
+        with open(os.path.join(line_dir, session), encoding="utf-8") as f:
+            session_text = f.read()
+    elif session is not None:
+        bound_problems.append(f"{B}: names the session starter {session}, and the line's folder has no such file")
 
     def default(name):
         found = re.search(r"\$\{%s:-([^}]+)\}" % name, script)
@@ -138,6 +149,8 @@ def conformance(model, workflows, line_dir):
         workflow, jobs = workflows[name], workflows[name]["jobs"]
         actors, gate = part["actors"], part["gate"]
         elements = {a["name"]: a for a in actors if a["kind"] in ("agent", "job")}
+        assistants = [a for a in actors if a["kind"] == "assistant"]
+        attended = {a["name"] for a in assistants}
         kinds = {**{n: a["kind"] for n, a in elements.items()}, gate["name"]: "gate"}
 
         # What is bound to what
@@ -153,9 +166,13 @@ def conformance(model, workflows, line_dir):
                 bound_problems.append(f"{B}: {at} binds {element} to the job {job}, and {name} has no such job")
             else:
                 job_of[element] = job
-        bound_problems += [f"{B}: {at} binds {e}, and the part has no actor or gate of that name"
+        bound_problems += [f"{B}: {at} binds {e} to a job, and an assistant runs in no workflow" if e in attended
+                           else f"{B}: {at} binds {e}, and the part has no actor or gate of that name"
                            for e in bound["jobs"] if e not in kinds]
+        if session is None:
+            bound_problems += [f"{B}: names no session starter, and {at} has the assistant {a['name']}" for a in assistants]
         taken = [o["resume"]["signal"] for o in gate["outcomes"].values() if o["kind"] == "call" and "resume" in o]
+        taken += [a["hands-over-on"] for a in assistants if "hands-over-on" in a]
         taken = list(dict.fromkeys(taken + [s for s in [part["starts-on"].get("signal")] if s]))
         job_of_signal = {}
         for signal in taken:
@@ -184,7 +201,8 @@ def conformance(model, workflows, line_dir):
         if not starts_on(triggers["signal"]):
             starts += [f"{name}: does not start on {triggers['signal']['on-event']} {triggers['signal']['activity']}, "
                        f"and {at} takes the signal {signal}" for signal in taken]
-        if source is not None and triggers["advance"] not in on:
+        # An attended part waits for its person: the workflow starts on their signal.
+        if source is not None and not assistants and triggers["advance"] not in on:
             starts.append(f"{name}: cannot be started by another workflow, and {at} starts on an advance from "
                           + listed(source if isinstance(source, list) else [source]))
         unbound += [f"{name}: the job {j} is bound to nothing in the model" for j in jobs if j not in claimed]
@@ -293,6 +311,18 @@ def conformance(model, workflows, line_dir):
                 if number(value) != float(agent["tries"]):
                     started.append(f"{name}: {job} gets {value} tries{source}, and the model says {agent['tries']}")
 
+        # An assistant: its skill, and what the session starter puts in the session
+        for assistant in assistants:
+            who, skill = assistant["name"], assistant.get("skill")
+            if skill is not None and not here(skill + "/SKILL.md"):
+                files.append(f"{at}: {who} names the skill {skill}, and the line's folder has no {skill}/SKILL.md")
+            if skill is not None and session_text and os.path.basename(skill) not in session_text:
+                files.append(f"{at}: {who} names the skill {skill}, and {session} does not hold {os.path.basename(skill)}")
+            check = signals_of_item.get(assistant.get("hands-over-on"), {}).get("check")
+            runs_in_session = rules.get(check, {}).get("in-session")
+            if runs_in_session and session_text and runs_in_session not in session_text:
+                files.append(f"{at}: the session of {who} runs {runs_in_session}, and {session} does not hold that text")
+
         # The gate's job runs the script of its rule
         rule = rules.get(gate["rule"])
         if rule is not None and gate["name"] in job_of and rule["script"] not in json.dumps(jobs[job_of[gate["name"]]]):
@@ -320,7 +350,7 @@ def conformance(model, workflows, line_dir):
             if outcome["kind"] == "stuck" and labelled["stuck"] not in have:
                 labels.append(f"policy.json: no label {labelled['stuck']}, and {at} has an outcome of the kind stuck")
             if outcome["kind"] == "return" and isinstance(to, str) and to not in {a["name"] for a in actors} \
-                    and labelled["return"] not in have:
+                    and to not in {a.get("for") for a in assistants} and labelled["return"] not in have:
                 labels.append(f"policy.json: no label {labelled['return']}, and {at} returns the item to a person")
             if outcome["kind"] == "call" and "role" in outcome:
                 for role in roles_of(outcome["role"], policy):
@@ -340,9 +370,12 @@ def conformance(model, workflows, line_dir):
               for f, v in facts.items() if "schema" in v and not here(v["schema"])]
     files += [f"rules.yaml: {r} names the script {v['script']}, and the line's folder has no such file"
               for r, v in rules.items() if not here(v["script"])]
+    files += [f"rules.yaml: {r} names the script {v['in-session']} for the session, and the line's folder has no such file"
+              for r, v in rules.items() if "in-session" in v and not here(v["in-session"])]
 
     # A workflow no part is bound to
     waiting = [s["name"] for s in model["line"]["stages"] if not s.get("proposed") and s["name"] not in stages]
+    waiting += [n for n, s in stages.items() if s.get("partial")]
     for name in workflows:
         if name not in used:
             (gaps if waiting else unbound).append(

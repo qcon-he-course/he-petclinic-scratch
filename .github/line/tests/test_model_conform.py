@@ -23,8 +23,8 @@ MODEL = os.path.join(LINE, "model")
 WORKFLOWS = os.path.join(os.path.dirname(LINE), "workflows")
 W = "line-understand.yml"
 I = "line-intake.yml"
-GAPS = [f"{name} is bound to nothing in the model yet"
-        for name in ("line-shape-draft.yml", "line-shape-ready.yml", "line-shape.yml")]
+S = "line-shape.yml"
+GAPS = [f"{name} is bound to nothing in the model yet" for name in ("line-shape-draft.yml", "line-shape-ready.yml")]
 
 
 class Conformance(unittest.TestCase):
@@ -44,6 +44,10 @@ class Conformance(unittest.TestCase):
         self.classifier = self.intake["actors"][2]
         self.intake_jobs = self.workflows[I]["jobs"]
         self.labels = self.model["policy"]["labels"]
+        self.shape = self.model["stages"]["shape"]
+        self.decide = self.shape["parts"][0]
+        self.session = self.decide["actors"][0]
+        self.rules = self.model["rules"]["rules"]
 
     def problems(self):
         return model_conform.conformance(self.model, self.workflows, LINE)[0]
@@ -63,9 +67,7 @@ class Conformance(unittest.TestCase):
         self.assertEqual(model_conform.conformance(self.model, self.workflows, LINE)[1], GAPS)
 
     def test_once_every_built_stage_is_modelled_an_unbound_workflow_is_a_problem(self):
-        for stage in self.model["line"]["stages"]:
-            if stage["name"] == "shape":
-                stage["proposed"] = True
+        del self.shape["partial"]
         problems, gaps = model_conform.conformance(self.model, self.workflows, LINE)
         self.assertEqual(gaps, [])
         self.assertEqual(problems, [g.replace(" yet", "") for g in GAPS])
@@ -311,7 +313,8 @@ class Conformance(unittest.TestCase):
 
     def test_a_stage_the_item_enters_or_advances_to_has_a_label(self):
         del self.model["policy"]["labels"]["stage:shape"]
-        self.assertEqual(self.problems(), ["policy.json: no label stage:shape, and understand/main advances the item to shape"])
+        self.assertEqual(self.problems(), ["policy.json: no label stage:shape, and shape/decide is entered at shape",
+                                           "policy.json: no label stage:shape, and understand/main advances the item to shape"])
         self.setUp()
         del self.model["policy"]["labels"]["stage:understand"]
         self.assertEqual(self.problems(), ["policy.json: no label stage:understand, and intake/main advances the item to understand",
@@ -334,6 +337,65 @@ class Conformance(unittest.TestCase):
         step = self.gate_step()
         step["run"] = step["run"].replace("understand_gate.py", "other_gate.py")
         self.assertEqual(self.problems(), [f"{W}: understand-gate does not run lib/understand_gate.py, the script of its rule pins-hold"])
+
+
+    # An attended part: the owner's session, and the signal that hands its work over
+
+    def test_the_signal_an_assistant_hands_over_on_has_a_job(self):
+        del self.binding["parts"]["shape/decide"]["signals"]
+        self.assertEqual(self.problems(), ["bindings/github.yaml: shape/decide binds no job to the signal answered"])
+
+    def test_the_workflow_of_an_attended_part_starts_on_the_signal(self):
+        self.workflows[S][True] = {"workflow_dispatch": {}}
+        self.assertEqual(self.problems(), [f"{S}: does not start on issues labeled, and shape/decide takes the signal answered"])
+
+    def test_no_other_workflow_starts_an_attended_part(self):
+        self.assertNotIn("workflow_dispatch", self.workflows[S][True])
+        self.assertEqual(self.decide["starts-on"], {"advance-from": "understand"})
+        self.assertEqual(self.problems(), [])
+
+    def test_an_assistant_is_bound_to_no_job(self):
+        self.binding["parts"]["shape/decide"]["jobs"]["owner-session"] = "commit-check"
+        self.assertEqual(self.problems(), [
+            "bindings/github.yaml: shape/decide binds owner-session to a job, and an assistant runs in no workflow"])
+
+    def test_the_gate_of_an_attended_part_runs_the_script_of_the_rule(self):
+        step = next(s for s in self.workflows[S]["jobs"]["commit-check"]["steps"] if "shape_answered.py" in s.get("run", ""))
+        step["run"] = step["run"].replace("shape_answered.py", "other.py")
+        self.assertEqual(self.problems(), [
+            f"{S}: commit-check does not run lib/shape_answered.py, the script of its rule decisions-hold",
+            f"{S}: commit-check does not run lib/shape_answered.py, the script of the rule decisions-hold that accepts the signal answered"])
+
+    def test_an_assistants_skill_exists_and_the_session_starter_installs_it(self):
+        self.session["skill"] = "shape/refine-nothing"
+        self.assertEqual(self.problems(), [
+            "shape/decide: owner-session names the skill shape/refine-nothing, and the line's folder has no shape/refine-nothing/SKILL.md",
+            "shape/decide: owner-session names the skill shape/refine-nothing, and shape/start-session.sh does not hold refine-nothing"])
+
+    def test_the_script_a_session_runs_exists_and_the_session_starter_installs_it(self):
+        self.rules["decisions-hold"]["in-session"] = "lib/nothing.py"
+        self.assertEqual(self.problems(), [
+            "shape/decide: the session of owner-session runs lib/nothing.py, and shape/start-session.sh does not hold that text",
+            "rules.yaml: decisions-hold names the script lib/nothing.py for the session, and the line's folder has no such file"])
+
+    def test_a_line_with_an_assistant_names_what_starts_a_session(self):
+        del self.binding["session-starter"]
+        self.assertEqual(self.problems(), [
+            "bindings/github.yaml: names no session starter, and shape/decide has the assistant owner-session"])
+        self.binding["session-starter"] = "shape/none.sh"
+        self.assertEqual(self.problems(), [
+            "bindings/github.yaml: names the session starter shape/none.sh, and the line's folder has no such file"])
+
+    def test_a_mark_and_the_signal_that_sets_it_have_a_label(self):
+        del self.labels["answered"]
+        self.assertEqual(self.problems(), [
+            "policy.json: no label answered, and shape/decide marks the item answered",
+            "policy.json: no label answered, and shape/decide takes the signal answered"])
+
+    def test_a_refused_signal_needs_no_label(self):
+        """The signal's label is taken off again. Only a return to a person by a gate's own rule shows as a label."""
+        del self.labels["returned"]
+        self.assertEqual(self.problems(), ["policy.json: no label returned, and intake/main returns the item to a person"])
 
 
 class ReadWorkflows(unittest.TestCase):
@@ -372,9 +434,9 @@ class CommandLine(unittest.TestCase):
         p = self.run_check(MODEL, "--against", WORKFLOWS)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         lines = p.stdout.splitlines()
-        self.assertEqual(lines[:2], ["The model is consistent: 2 stages, 5 actors, 6 facts, 3 rules.",
-                                     "The workflows conform: 2 parts bound to 2 workflows, 10 jobs."])
-        self.assertEqual(lines[-3:], ["  " + g for g in GAPS])
+        self.assertEqual(lines[:2], ["The model is consistent: 3 stages, 6 actors, 7 facts, 4 rules.",
+                                     "The workflows conform: 3 parts bound to 3 workflows, 11 jobs."])
+        self.assertEqual(lines[-len(GAPS):], ["  " + g for g in GAPS])
 
     def test_a_workflow_that_departs_from_the_model_exits_1_and_names_it(self):
         folder = tempfile.mkdtemp()
@@ -388,7 +450,7 @@ class CommandLine(unittest.TestCase):
             f.write(text.replace('AGENT_MAX_TURNS: "80"', 'AGENT_MAX_TURNS: "200"'))
         p = self.run_check(MODEL, "--against", folder)
         self.assertEqual((p.returncode, p.stdout.splitlines()),
-                         (1, ["The model is consistent: 2 stages, 5 actors, 6 facts, 3 rules.",
+                         (1, ["The model is consistent: 3 stages, 6 actors, 7 facts, 4 rules.",
                               f"{W}: pin-agent is capped at 200 turns, and the model says 80"]))
 
     def test_against_needs_a_folder(self):

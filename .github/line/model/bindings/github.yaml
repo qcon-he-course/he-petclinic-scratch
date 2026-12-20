@@ -57,6 +57,11 @@ labels:
 # One part of a stage is one workflow. The door is the job that lets the item in:
 # it is what a part's "enters-when" becomes. Every actor and the gate is one job,
 # and so is the check that accepts a signal.
+
+# What sets up an attended session on a person's computer: the working folder on the
+# item's branch, the skill, and the rule's check as a commit hook.
+session-starter: shape/start-session.sh
+
 parts:
   intake/main:
     workflow: line-intake.yml
@@ -76,3 +81,12 @@ parts:
       pin-agent: pin-agent
       mutation-sensor: mutation-sensor
       understand-gate: understand-gate
+
+  # The owner's session runs in no workflow. The one job accepts the signal and is
+  # the gate. There is no door: the job itself checks that the item is at Shape.
+  shape/decide:
+    workflow: line-shape.yml
+    jobs:
+      commit-check: commit-check
+    signals:
+      answered: commit-check

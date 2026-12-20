@@ -20,7 +20,8 @@ import model_check  # noqa: E402
 import model_load  # noqa: E402
 
 MODEL = os.path.join(LINE, "model")
-GAPS = ["shape is built and has no stage file yet"]
+GAPS = ["shape is modelled in part: its stage file says partial",
+        "shape/decide: the outcome accepted goes to shape/draft, a part that is not modelled yet"]
 
 
 class Consistency(unittest.TestCase):
@@ -61,8 +62,8 @@ class Consistency(unittest.TestCase):
         self.assertEqual(self.problems(), ["line.yaml: understand is marked proposed and has a stage file"])
 
     def test_the_line_names_a_stage_once(self):
-        self.model["line"]["stages"].append({"name": "shape", "proposed": True})
-        self.assertEqual(self.problems(), ["line.yaml: the stage shape is named twice"])
+        self.model["line"]["stages"].append({"name": "design", "proposed": True})
+        self.assertEqual(self.problems(), ["line.yaml: the stage design is named twice"])
 
     def test_a_stage_names_a_part_once(self):
         self.model["stages"]["understand"]["parts"].append(copy.deepcopy(self.part))
@@ -371,6 +372,90 @@ class Consistency(unittest.TestCase):
                 self.assertIn(f"understand/main: mutation-sensor is a job and has no {key}", self.problems())
 
 
+class Attended(unittest.TestCase):
+    """A part where a person works with an assistant, on their own computer. Shape's first
+    part is one: the owner decides in a session, and hands the decisions over on a signal."""
+
+    def setUp(self):
+        model, problems = model_load.load_model(MODEL)
+        self.assertEqual(problems, [])
+        self.model = copy.deepcopy(model)
+        self.shape = self.model["stages"]["shape"]
+        self.part = self.shape["parts"][0]
+        self.session = self.part["actors"][0]
+        self.answered = self.model["item"]["signals"]["answered"]
+        self.rule = self.model["rules"]["rules"]["decisions-hold"]
+        self.understand = self.model["stages"]["understand"]["parts"][0]
+
+    def problems(self):
+        return model_check.consistency(self.model)[0]
+
+    def test_an_assistant_says_whom_it_acts_for_its_skill_its_paths_what_it_leaves_and_its_signal(self):
+        for key in ("for", "skill", "may-write", "leaves", "hands-over-on"):
+            session = copy.deepcopy(self.session)
+            del self.session[key]
+            self.assertIn(f"shape/decide: owner-session is an assistant and has no {key}", self.problems())
+            self.session.update(session)
+
+    def test_an_assistant_names_at_least_one_path_it_may_write(self):
+        self.session["may-write"] = []
+        self.assertEqual(self.problems(), ["shape/decide: owner-session is an assistant and names no path it may write"])
+
+    def test_an_assistant_works_with_its_persons_own_key_on_their_computer(self):
+        for key, value in (("vendor", "claude"), ("caps", {"turns": 1}), ("tries", 2), ("prompt", "x.md"),
+                           ("result-schema", "x.json"), ("runs", "host"), ("times", "policy.shape.max-rounds")):
+            self.session[key] = value
+            self.assertIn(f"shape/decide: owner-session is an assistant, on its person's computer with their own key; it has {key}",
+                          self.problems())
+            del self.session[key]
+
+    def test_an_assistant_acts_for_a_role(self):
+        self.session["for"] = "manager"
+        self.assertIn("shape/decide: owner-session acts for manager, which is no role of the item or the policy", self.problems())
+
+    def test_an_assistant_hands_over_on_a_signal_of_the_item(self):
+        self.session["hands-over-on"] = "done"
+        self.assertEqual(self.problems(), [
+            "shape/decide: owner-session hands over on the signal done, and item.yaml has no such signal",
+            "item.yaml: no part uses the signal answered"])
+
+    def test_the_person_an_assistant_acts_for_gives_its_signal(self):
+        self.answered["by"] = "requester"
+        self.assertEqual(self.problems(), [
+            "shape/decide: owner-session acts for owner, and the signal answered is given by requester"])
+
+    def test_the_session_runs_the_rule_that_accepts_its_signal(self):
+        del self.rule["in-session"]
+        self.assertEqual(self.problems(), [
+            "shape/decide: owner-session hands over on the signal answered, and the rule decisions-hold that accepts it "
+            "names no script for the session"])
+
+    def test_only_an_assistant_acts_for_a_person(self):
+        agent, sensor = self.understand["actors"]
+        for key, value in (("for", "owner"), ("skill", "shape/refine-item"), ("hands-over-on", "answered")):
+            agent[key] = sensor[key] = value
+            problems = self.problems()
+            self.assertIn(f"understand/main: pin-agent is an agent; only an assistant has {key}", problems)
+            self.assertIn(f"understand/main: mutation-sensor is a job; only an assistant has {key}", problems)
+            del agent[key], sensor[key]
+
+    def test_a_refused_signal_goes_back_to_the_person_with_no_round_limit(self):
+        self.assertEqual(self.part["gate"]["outcomes"]["refused"], {"kind": "return", "to": "owner"})
+        self.assertEqual(self.problems(), [])
+
+    def test_a_part_that_is_missing_from_a_whole_stage_is_a_problem(self):
+        del self.shape["partial"]
+        problems, gaps = model_check.consistency(self.model)
+        self.assertEqual(problems, ["shape/decide: the outcome accepted goes to shape/draft, and shape has no such part"])
+        self.assertEqual(gaps, [])
+
+    def test_a_start_from_a_part_still_to_come_is_a_gap(self):
+        self.part["starts-on"]["advance-from"] = "shape/before"
+        problems, gaps = model_check.consistency(self.model)
+        self.assertEqual(problems, [])
+        self.assertIn("shape/decide: starts on an advance from shape/before, a part that is not modelled yet", gaps)
+
+
 class RepeatedActors(unittest.TestCase):
     """An actor may run a number of times and leave a list. No stage of this repository
     does yet, so the tests add a reviewer to Understand, which is right as built here."""
@@ -599,7 +684,7 @@ class CommandLine(unittest.TestCase):
     def test_a_consistent_model_exits_0_and_says_what_is_not_modelled_yet(self):
         p = self.run_check(MODEL)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(p.stdout.splitlines(), ["The model is consistent: 2 stages, 5 actors, 6 facts, 3 rules.",
+        self.assertEqual(p.stdout.splitlines(), ["The model is consistent: 3 stages, 6 actors, 7 facts, 4 rules.",
                                                  "Not modelled yet:"] + ["  " + g for g in GAPS])
 
     def copy_of_the_model(self):

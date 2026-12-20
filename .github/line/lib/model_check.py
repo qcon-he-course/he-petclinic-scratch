@@ -12,7 +12,8 @@ not a problem.
 Consistent means:
 
   the line     a stage is named once; a stage file belongs to a stage the line names,
-               and a proposed stage has none; a stage names a part once
+               and a proposed stage has none; a stage names a part once. A part that
+               is named and missing is a problem, unless its stage file says partial
   a part       starts on one thing, an advance from a stage the line names, an event
                or a signal of item.yaml; is entered at a stage the line names, by an
                item that has fields of item.yaml and that a group of people.json filed
@@ -47,9 +48,15 @@ Consistent means:
                vendor, at least one cap, tries, prompt, result schema and what it leaves, it runs
                none or sandbox, and it writes nothing. A job calls no model: it runs
                on the host, says what it leaves, and has nothing of an agent's.
+  attended     an assistant works for a person, on their computer, with their key: it
+               says the role it acts for, its skill, the paths it may write, what it
+               leaves and the signal it hands over on, and has nothing of an agent's.
+               The role it acts for gives that signal, and the rule that accepts the
+               signal names a script for the session, so the check runs in both places
 
 A stage the line calls built that has no stage file yet is a gap. So is a fact that
-nobody leaves while a stage before its reader is not modelled.
+nobody leaves while a stage before its reader is not modelled, a stage file that says
+partial, and a part of such a stage that is named and not described yet.
 """
 import os
 import re
@@ -60,6 +67,8 @@ import model_load
 AGENT_NEEDS = ("vendor", "runs", "caps", "tries", "prompt", "result-schema", "leaves")
 AGENT_ONLY = ("vendor", "variants", "caps", "tries", "prompt", "result-schema")
 WRITES = ("may-write",)
+ASSISTANT_NEEDS = ("for", "skill", "may-write", "leaves", "hands-over-on")
+ASSISTANT_ONLY = ("for", "skill", "hands-over-on")
 STARTS = ("advance-from", "event", "signal")
 
 
@@ -103,6 +112,15 @@ def actor_problems(at, actor):
         out += [f"{at}: {name} is a job and calls no model; it has {k}" for k in AGENT_ONLY + WRITES if k in actor]
         if actor.get("runs", "host") != "host":
             out.append(f"{at}: {name} is a job, and a job runs on the host; it says {actor['runs']}")
+    elif kind == "assistant":
+        out += [f"{at}: {name} is an assistant and has no {k}" for k in ASSISTANT_NEEDS if k not in actor]
+        if actor.get("may-write") == []:
+            out.append(f"{at}: {name} is an assistant and names no path it may write")
+        out += [f"{at}: {name} is an assistant, on its person's computer with their own key; it has {k}"
+                for k in AGENT_ONLY + ("runs", "times") if k in actor]
+    if kind in ("agent", "job"):
+        out += [f"{at}: {name} is {'an agent' if kind == 'agent' else 'a job'}; only an assistant has {k}"
+                for k in ASSISTANT_ONLY if k in actor]
     return out
 
 
@@ -227,6 +245,8 @@ def consistency(model):
             problems.append(f"line.yaml: {name} is marked proposed and has a stage file")
     missing = [n for n in names if n not in proposed and n not in stages]
     gaps += [f"{n} is built and has no stage file yet" for n in missing]
+    partial = {n for n, s in stages.items() if s.get("partial")}
+    gaps += [f"{n} is modelled in part: its stage file says partial" for n in stages if n in partial]
 
     # The parts in the order the line runs them, and who leaves each fact
     parts = [(n, p) for n in dict.fromkeys(names) if n in stages for p in stages[n]["parts"]]
@@ -256,10 +276,16 @@ def consistency(model):
         for ref in group:
             beside.setdefault(ref, set()).update(r for r in group if r != ref)
 
-    def part_missing(ref):
-        """A reference stage/part to a modelled stage that has no such part."""
+    def absent(ref, said):
+        """A reference stage/part to a modelled stage that has no such part: a gap while
+        the stage file says partial, and a problem otherwise."""
         stage_of, _, part_of = ref.partition("/")
-        return bool(part_of) and stage_of in stages and ref not in known
+        if not part_of or stage_of not in stages or ref in known:
+            return
+        if stage_of in partial:
+            gaps.append(f"{said}, a part that is not modelled yet")
+        else:
+            problems.append(f"{said}, and {stage_of} has no such part")
 
     for index, (stage, part) in enumerate(parts):
         at = f"{stage}/{part['part']}"
@@ -281,12 +307,12 @@ def consistency(model):
                     problems.append(f"{at}: joins {ref}, which is a stage; a join names parts of its own stage")
                 elif ref.split("/")[0] != stage:
                     problems.append(f"{at}: joins {ref}, which is in another stage; a fork and its join sit in one stage")
-                elif part_missing(ref):
-                    problems.append(f"{at}: starts on an advance from {ref}, and {stage} has no such part")
+                else:
+                    absent(ref, f"{at}: starts on an advance from {ref}")
         elif source is not None and source.split("/")[0] not in names:
             problems.append(f"{at}: starts on an advance from {source}, and line.yaml names no such stage")
-        elif source is not None and part_missing(source):
-            problems.append(f"{at}: starts on an advance from {source}, and {source.split('/')[0]} has no such part")
+        elif source is not None:
+            absent(source, f"{at}: starts on an advance from {source}")
         if part["enters-when"]["stage"] not in names:
             problems.append(f"{at}: is entered at the stage {part['enters-when']['stage']}, and line.yaml names no such stage")
         event, signal = part["starts-on"].get("event"), part["starts-on"].get("signal")
@@ -309,6 +335,21 @@ def consistency(model):
             if "times" in actor:
                 found = times_problems(at, actor, policy)
                 problems += found or (variant_problems(at, actor, policy) if "variants" in actor and actor["kind"] == "agent" else [])
+            if actor["kind"] == "assistant":
+                who, signal = actor.get("for"), actor.get("hands-over-on")
+                if who is not None:
+                    problems += [f"{at}: {actor['name']} acts for {reason}" for reason in role_problems(who, item, policy)]
+                if signal is not None:
+                    used_signals.add(signal)
+                    given = item["signals"].get(signal)
+                    if given is None:
+                        problems.append(f"{at}: {actor['name']} hands over on the signal {signal}, and item.yaml has no such signal")
+                    else:
+                        if who is not None and given["by"] != who:
+                            problems.append(f"{at}: {actor['name']} acts for {who}, and the signal {signal} is given by {given['by']}")
+                        if given["check"] in rules and "in-session" not in rules[given["check"]]:
+                            problems.append(f"{at}: {actor['name']} hands over on the signal {signal}, and the rule "
+                                            f"{given['check']} that accepts it names no script for the session")
 
         # Facts: left, then read
         before = [n for n in names[:names.index(stage)] if n in missing] if stage in names else []
@@ -391,12 +432,12 @@ def consistency(model):
                             problems.append(f"{the} forks to {ref}, which is a stage; a fork names parts of its own stage")
                         elif ref.split("/")[0] != stage:
                             problems.append(f"{the} forks to {ref}, which is in another stage; a fork and its join sit in one stage")
-                        elif part_missing(ref):
-                            problems.append(f"{the} goes to {ref}, and {stage} has no such part")
+                        else:
+                            absent(ref, f"{the} goes to {ref}")
                 elif to.split("/")[0] not in names:
                     problems.append(f"{the} goes to {to}, and line.yaml names no such stage")
-                elif part_missing(to):
-                    problems.append(f"{the} goes to {to}, and {to.split('/')[0]} has no such part")
+                else:
+                    absent(to, f"{the} goes to {to}")
             elif outcome["kind"] == "return":
                 to_role = isinstance(to, str) and to not in here and not role_problems(to, item, policy)
                 if to is None:

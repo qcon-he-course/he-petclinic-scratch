@@ -25,7 +25,8 @@ W = "line-understand.yml"
 I = "line-intake.yml"
 S = "line-shape.yml"
 D = "line-shape-draft.yml"
-GAPS = ["line-shape-ready.yml is bound to nothing in the model yet"]
+R = "line-shape-ready.yml"
+GAPS = []
 
 
 class Conformance(unittest.TestCase):
@@ -64,14 +65,22 @@ class Conformance(unittest.TestCase):
     def test_this_repositorys_workflows_conform_to_its_model(self):
         self.assertEqual(self.problems(), [])
 
-    def test_a_workflow_of_a_stage_not_modelled_yet_is_a_gap(self):
+    def without_part_three(self):
+        del self.shape["parts"][2], self.binding["parts"]["shape/refine"]
+
+    def test_every_workflow_of_the_line_is_bound(self):
         self.assertEqual(model_conform.conformance(self.model, self.workflows, LINE)[1], GAPS)
 
-    def test_once_every_built_stage_is_modelled_an_unbound_workflow_is_a_problem(self):
-        del self.shape["partial"]
+    def test_a_workflow_of_a_stage_modelled_in_part_is_a_gap(self):
+        self.without_part_three()
+        self.shape["partial"] = True
         problems, gaps = model_conform.conformance(self.model, self.workflows, LINE)
-        self.assertEqual(gaps, [])
-        self.assertEqual(problems, [g.replace(" yet", "") for g in GAPS])
+        self.assertEqual((problems, gaps), ([], [f"{R} is bound to nothing in the model yet"]))
+
+    def test_once_every_built_stage_is_modelled_an_unbound_workflow_is_a_problem(self):
+        self.without_part_three()
+        problems, gaps = model_conform.conformance(self.model, self.workflows, LINE)
+        self.assertEqual((problems, gaps), ([f"{R} is bound to nothing in the model"], []))
 
     # What is bound to what
 
@@ -81,7 +90,8 @@ class Conformance(unittest.TestCase):
 
     def test_a_part_is_bound_to_a_workflow_that_is_there(self):
         self.bound["workflow"] = "line-nope.yml"
-        self.assertEqual(self.problems(), ["bindings/github.yaml: understand/main names the workflow line-nope.yml, and there is no such workflow"])
+        self.assertEqual(self.problems(), ["bindings/github.yaml: understand/main names the workflow line-nope.yml, and there is no such workflow",
+                                           "line-understand.yml is bound to nothing in the model"])
 
     def test_the_binding_binds_a_part_the_model_has(self):
         self.binding["parts"]["understand/second"] = copy.deepcopy(self.bound)
@@ -317,6 +327,7 @@ class Conformance(unittest.TestCase):
         del self.model["policy"]["labels"]["stage:shape"]
         self.assertEqual(self.problems(), ["policy.json: no label stage:shape, and shape/decide is entered at shape",
                                            "policy.json: no label stage:shape, and shape/draft is entered at shape",
+                                           "policy.json: no label stage:shape, and shape/refine is entered at shape",
                                            "policy.json: no label stage:shape, and understand/main advances the item to shape"])
         self.setUp()
         del self.model["policy"]["labels"]["stage:understand"]
@@ -327,6 +338,7 @@ class Conformance(unittest.TestCase):
         del self.model["policy"]["labels"]["stuck"]
         self.assertEqual(self.problems(), ["policy.json: no label stuck, and intake/main has an outcome of the kind stuck",
                                            "policy.json: no label stuck, and shape/draft has an outcome of the kind stuck",
+                                           "policy.json: no label stuck, and shape/refine has an outcome of the kind stuck",
                                            "policy.json: no label stuck, and understand/main has an outcome of the kind stuck"])
 
     def test_a_facts_schema_is_a_file_of_the_line(self):
@@ -385,7 +397,8 @@ class Conformance(unittest.TestCase):
     def test_a_line_with_an_assistant_names_what_starts_a_session(self):
         del self.binding["session-starter"]
         self.assertEqual(self.problems(), [
-            "bindings/github.yaml: names no session starter, and shape/decide has the assistant owner-session"])
+            "bindings/github.yaml: names no session starter, and shape/decide has the assistant owner-session",
+            "bindings/github.yaml: names no session starter, and shape/refine has the assistant owner-session"])
         self.binding["session-starter"] = "shape/none.sh"
         self.assertEqual(self.problems(), [
             "bindings/github.yaml: names the session starter shape/none.sh, and the line's folder has no such file"])
@@ -396,6 +409,24 @@ class Conformance(unittest.TestCase):
             "policy.json: no label answered, and shape/decide marks the item answered",
             "policy.json: no label answered, and shape/decide takes the signal answered",
             "policy.json: no label answered, and shape/draft is entered by an item marked answered"])
+
+    # Shape's third part: an agent that reads what a session hands over
+
+    def test_a_job_that_reads_what_a_session_hands_over_waits_for_the_job_of_the_signal(self):
+        self.workflows[R]["jobs"]["reviewer"]["needs"] = []
+        self.assertEqual(self.problems(), [
+            f"{R}: reviewer reads spec, which is handed over on the signal ready, and does not wait for ready-check"])
+
+    def test_a_job_that_reads_what_a_session_hands_over_runs_when_the_signal_is_accepted(self):
+        del self.workflows[R]["jobs"]["reviewer"]["if"]
+        self.assertEqual(self.problems(), [
+            f"{R}: reviewer reads spec, which is handed over on the signal ready, and its job has no condition on "
+            "needs.ready-check.outputs.passed"])
+
+    def test_the_job_of_a_signal_may_be_another_job_than_the_gates(self):
+        self.assertEqual(self.binding["parts"]["shape/refine"]["signals"], {"ready": "ready-check"})
+        self.assertNotIn("ready-check", self.binding["parts"]["shape/refine"]["jobs"].values())
+        self.assertEqual(self.problems(), [])
 
     def test_a_refused_signal_needs_no_label(self):
         """The signal's label is taken off again. Only a return to a person by a gate's own rule shows as a label."""
@@ -471,9 +502,9 @@ class CommandLine(unittest.TestCase):
         p = self.run_check(MODEL, "--against", WORKFLOWS)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         lines = p.stdout.splitlines()
-        self.assertEqual(lines[:2], ["The model is consistent: 3 stages, 9 actors, 10 facts, 5 rules.",
-                                     "The workflows conform: 4 parts bound to 4 workflows, 16 jobs."])
-        self.assertEqual(lines[-len(GAPS):], ["  " + g for g in GAPS])
+        self.assertEqual(lines[:2], ["The model is consistent: 3 stages, 11 actors, 12 facts, 7 rules.",
+                                     "The workflows conform: 5 parts bound to 5 workflows, 19 jobs."])
+        self.assertEqual(lines[2:], ["Built and never run: shape/refine."])
 
     def test_a_workflow_that_departs_from_the_model_exits_1_and_names_it(self):
         folder = tempfile.mkdtemp()
@@ -487,7 +518,7 @@ class CommandLine(unittest.TestCase):
             f.write(text.replace('AGENT_MAX_TURNS: "80"', 'AGENT_MAX_TURNS: "200"'))
         p = self.run_check(MODEL, "--against", folder)
         self.assertEqual((p.returncode, p.stdout.splitlines()),
-                         (1, ["The model is consistent: 3 stages, 9 actors, 10 facts, 5 rules.",
+                         (1, ["The model is consistent: 3 stages, 11 actors, 12 facts, 7 rules.",
                               f"{W}: pin-agent is capped at 200 turns, and the model says 80"]))
 
     def test_against_needs_a_folder(self):

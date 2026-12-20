@@ -55,3 +55,24 @@ rules:
     reads: [draft, completeness, draft-review]
     returns: [reviewed, return, parked, stuck]
     script: lib/draft_gate.py
+
+  # Accepts the signal "ready". Like decisions-hold, it runs in the session before
+  # each commit and in the orchestrator on the pushed branch.
+  spec-ready:
+    about: >-
+      The person who gave the signal is the item's owner, the item is at Shape with
+      a reviewed draft, every commit changes only the draft and what a session of
+      part one may change, the log leaves no question open, and the draft passes
+      the completeness check.
+    reads: [item, spec]
+    returns: [accepted, refused]
+    script: lib/ready.py
+    in-session: lib/session_check.py
+
+  spec-holds:
+    about: >-
+      Passed when the reviewer has no finding on the owner's spec. Returned to the
+      owner for a finding. Stuck when the reviewer left no result.
+    reads: [spec-review]
+    returns: [passed, returned, stuck]
+    script: lib/shape_gate.py

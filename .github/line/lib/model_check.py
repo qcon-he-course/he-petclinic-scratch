@@ -6,8 +6,8 @@
 Reads the model with lib/model_load.py, then checks that it is consistent with
 itself. With --against, it then checks the workflows that run the line against the
 model: lib/model_conform.py says how. Prints each problem on a line and exits 1 if
-there is one. Otherwise it exits 0, and what is not modelled yet is listed and is
-not a problem.
+there is one. Otherwise it exits 0. A part whose evidence says built, with no run,
+is listed, and so is what is not modelled yet. Neither is a problem.
 
 Consistent means:
 
@@ -17,7 +17,8 @@ Consistent means:
   a part       starts on one thing, an advance from a stage the line names, an event
                or a signal of item.yaml; is entered at a stage the line names, by an
                item that has fields and marks of item.yaml and that a group of
-               people.json filed
+               people.json filed. Its evidence names a run when it says the part ran,
+               and none otherwise
   people       a return goes to an actor of its part, with a round limit, or to a role.
                A call names a role and the signal that resumes the item, one way: into
                an outcome of its gate that advances, or at a part where an assistant
@@ -298,6 +299,13 @@ def consistency(model):
         at = f"{stage}/{part['part']}"
         actors, gate = part["actors"], part["gate"]
         here = {a["name"] for a in actors}
+
+        # Its evidence
+        evidence = part.get("evidence", {})
+        if evidence.get("status") == "ran" and "run" not in evidence:
+            problems.append(f"{at}: its evidence says it ran and names no run")
+        elif "run" in evidence and evidence.get("status") != "ran":
+            problems.append(f"{at}: its evidence names a run and says {evidence['status']}; a part that ran says ran")
 
         # How the part starts
         starts = [k for k in STARTS if k in part["starts-on"]]
@@ -587,6 +595,10 @@ def main(argv):
         files = {b["workflow"] for b in bound}
         jobs = sum(len(workflows[f]["jobs"]) for f in files)
         print(f"The workflows conform: {count(len(bound), 'part')} bound to {count(len(files), 'workflow')}, {count(jobs, 'job')}.")
+    never = [f"{n}/{p['part']}" for n, s in model["stages"].items() for p in s["parts"]
+             if p.get("evidence", {}).get("status") == "built"]
+    if never:
+        print(f"Built and never run: {listed(never)}.")
     if gaps:
         print("Not modelled yet:")
         print("\n".join("  " + g for g in gaps))

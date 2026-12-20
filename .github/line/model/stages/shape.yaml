@@ -1,10 +1,6 @@
 # Shape, the third stage of the line: the item's owner decides how the idea should
 # behave, a spec is drafted from the decisions and reviewed, and the owner refines it.
-#
-# This file describes parts one and two. Part three is built and not described here
-# yet, so the file says partial.
 stage: shape
-partial: true
 about: >-
   Turn an admitted, pinned idea into a spec its owner has decided, read and marked
   ready.
@@ -165,5 +161,78 @@ parts:
 
         # The rounds are used up on gaps, a check or the reviewer left nothing, or
         # the branch moved after the commit check passed.
+        stuck:
+          kind: stuck
+
+  # Part three: the owner reads the reviewed draft, refines it in an attended session
+  # and marks it ready. The reviewer then reads the spec as the owner left it.
+  - part: refine
+    evidence:
+      status: built
+      note: >-
+        The workflow line-shape-ready.yml has never run, as of 20 December 2026.
+        Item 12 waits here, with a reviewed draft.
+
+    # The draft gate moves the item here. Nothing starts: the item waits for its
+    # owner.
+    starts-on:
+      advance-from: shape/draft
+    enters-when:
+      stage: shape
+      has: [owner]
+      marked: [draft-reviewed]
+
+    actors:
+      # The owner's assistant again, with another skill. It may change the draft and
+      # what a session of part one may change: a change of behavior is a change of a
+      # decision, and goes into the log first.
+      - name: owner-session
+        kind: assistant
+        for: owner
+        skill: shape/refine-draft
+        may-write:
+          - "openspec/changes/item-{item}/proposal.md"
+          - "openspec/changes/item-{item}/specs/*/spec.md"
+          - "openspec/changes/item-{item}/decisions.md"
+          - GLOSSARY.md
+          - "docs/adr/*.md"
+        reads: [item, intake-notes, pins, pin-report, decisions, draft]
+        leaves: spec
+        hands-over-on: ready
+
+      # The reviewer of part two, in a fresh session, on the spec as the owner left
+      # it. It runs once the signal is accepted.
+      - name: reviewer
+        kind: agent
+        vendor: codex
+        runs: sandbox
+        caps:
+          seconds: 900
+        tries: 2
+        prompt: shape/spec-reviewer.md
+        result-schema: shape/spec-reviewer.schema.json
+        reads: [item, spec, decisions, pins]
+        leaves: spec-review
+
+    gate:
+      name: shape-gate
+      rule: spec-holds
+      reads: [spec-review]
+      outcomes:
+        # No finding. Ready is not approved: approval waits for Design.
+        passed:
+          kind: advance
+          to: design
+          effects:
+            - unmark: answered
+            - unmark: draft-reviewed
+
+        # A finding goes to the owner, in a session: nobody else changes the
+        # owner's spec. The signal is taken back.
+        returned:
+          kind: return
+          to: owner
+
+        # The reviewer left no result.
         stuck:
           kind: stuck

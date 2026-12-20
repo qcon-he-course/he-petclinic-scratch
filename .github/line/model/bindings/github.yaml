@@ -102,3 +102,13 @@ parts:
       completeness-check: completeness-check
       reviewer: reviewer
       draft-gate: draft-gate
+
+  # The owner's session runs in no workflow. The job ready-check accepts the signal,
+  # and the reviewer and the gate follow it. There is no door.
+  shape/refine:
+    workflow: line-shape-ready.yml
+    jobs:
+      reviewer: reviewer
+      shape-gate: shape-gate
+    signals:
+      ready: ready-check

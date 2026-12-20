@@ -60,3 +60,14 @@ facts:
       The reviewer's findings on the draft, each against a decision or a pin, each
       quoting the draft. Left only when the draft is complete.
     schema: shape/spec-reviewer.schema.json
+
+  spec:
+    about: >-
+      The draft as the owner left it, on the item's branch at the commit the ready
+      check passed on, with what the owner changed since the reviewed draft.
+
+  spec-review:
+    about: >-
+      The reviewer's findings on the spec as the owner left it, what the owner
+      changed first. The same prompt and schema as the review of the draft.
+    schema: shape/spec-reviewer.schema.json

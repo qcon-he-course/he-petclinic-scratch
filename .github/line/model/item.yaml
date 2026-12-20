@@ -41,6 +41,12 @@ signals:
     by: owner
     check: decisions-hold
 
+  # Given from an attended session: it hands the owner's version of the spec over.
+  ready:
+    about: The owner has read the reviewed draft, refined it, and stands behind it.
+    by: owner
+    check: spec-ready
+
 marks:
   answered:
     about: The owner's decisions passed the commit check. A spec is drafted from them.

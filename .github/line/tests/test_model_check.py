@@ -20,8 +20,7 @@ import model_check  # noqa: E402
 import model_load  # noqa: E402
 
 MODEL = os.path.join(LINE, "model")
-GAPS = ["shape is modelled in part: its stage file says partial",
-        "shape/draft: the outcome reviewed goes to shape/refine, a part that is not modelled yet"]
+GAPS = []
 
 
 class Consistency(unittest.TestCase):
@@ -445,16 +444,18 @@ class Attended(unittest.TestCase):
         self.assertEqual(self.problems(), [])
 
     def test_a_part_that_is_missing_from_a_whole_stage_is_a_problem(self):
-        del self.shape["partial"]
+        self.part["gate"]["outcomes"]["accepted"]["to"] = "shape/later"
         problems, gaps = model_check.consistency(self.model)
-        self.assertEqual(problems, ["shape/draft: the outcome reviewed goes to shape/refine, and shape has no such part"])
+        self.assertIn("shape/decide: the outcome accepted goes to shape/later, and shape has no such part", problems)
         self.assertEqual(gaps, [])
 
-    def test_a_start_from_a_part_still_to_come_is_a_gap(self):
+    def test_a_part_still_to_come_is_a_gap_while_the_stage_file_says_partial(self):
+        self.shape["partial"] = True
         self.part["starts-on"]["advance-from"] = "shape/before"
         problems, gaps = model_check.consistency(self.model)
         self.assertEqual(problems, [])
-        self.assertIn("shape/decide: starts on an advance from shape/before, a part that is not modelled yet", gaps)
+        self.assertEqual(gaps, ["shape is modelled in part: its stage file says partial",
+                                "shape/decide: starts on an advance from shape/before, a part that is not modelled yet"])
 
 
 class Drafted(unittest.TestCase):
@@ -520,6 +521,7 @@ class Drafted(unittest.TestCase):
             "shape/draft: the outcome parked resumes at shape/decide, and no outcome of commit-check advances the item to shape/draft"])
 
     def test_a_call_that_resumes_at_a_part_still_to_come_is_a_gap(self):
+        self.shape["partial"] = True
         self.parked["resume"]["at"] = "shape/later"
         problems, gaps = model_check.consistency(self.model)
         self.assertEqual(problems, [])
@@ -528,6 +530,41 @@ class Drafted(unittest.TestCase):
     def test_a_call_that_resumes_at_a_part_adds_no_outcome_to_its_gate(self):
         self.assertNotIn("then", self.parked["resume"])
         self.assertEqual(self.problems(), [])
+
+
+class Refined(unittest.TestCase):
+    """Shape's third part: the owner refines the reviewed draft in a session, and the reviewer
+    of part two then reads the owner's version."""
+
+    def setUp(self):
+        model, problems = model_load.load_model(MODEL)
+        self.assertEqual(problems, [])
+        self.model = copy.deepcopy(model)
+        self.decide, self.draft, self.part = self.model["stages"]["shape"]["parts"]
+        self.session, self.reviewer = self.part["actors"]
+
+    def problems(self):
+        return model_check.consistency(self.model)[0]
+
+    def test_two_parts_may_each_have_an_actor_of_one_name(self):
+        self.assertEqual([a["name"] for a in self.decide["actors"]], ["owner-session"])
+        self.assertEqual(self.session["name"], "owner-session")
+        self.assertEqual((self.draft["actors"][2]["name"], self.reviewer["name"]), ("reviewer", "reviewer"))
+        self.assertEqual(self.problems(), [])
+
+    def test_one_prompt_in_two_parts_leaves_two_facts(self):
+        self.assertEqual(self.draft["actors"][2]["prompt"], self.reviewer["prompt"])
+        self.reviewer["leaves"] = "draft-review"
+        self.assertIn("the fact draft-review is left twice: by reviewer (shape/draft) and by reviewer (shape/refine)", self.problems())
+
+    def test_a_part_that_ran_names_its_run(self):
+        del self.draft["evidence"]["run"]
+        self.assertEqual(self.problems(), ["shape/draft: its evidence says it ran and names no run"])
+
+    def test_a_part_that_never_ran_names_no_run(self):
+        self.assertEqual(self.part["evidence"]["status"], "built")
+        self.part["evidence"]["run"] = "1"
+        self.assertEqual(self.problems(), ["shape/refine: its evidence names a run and says built; a part that ran says ran"])
 
 
 class RepeatedActors(unittest.TestCase):
@@ -758,8 +795,20 @@ class CommandLine(unittest.TestCase):
     def test_a_consistent_model_exits_0_and_says_what_is_not_modelled_yet(self):
         p = self.run_check(MODEL)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(p.stdout.splitlines(), ["The model is consistent: 3 stages, 9 actors, 10 facts, 5 rules.",
-                                                 "Not modelled yet:"] + ["  " + g for g in GAPS])
+        self.assertEqual(p.stdout.splitlines(), ["The model is consistent: 3 stages, 11 actors, 12 facts, 7 rules.",
+                                                 "Built and never run: shape/refine."])
+
+    def test_what_is_not_modelled_yet_is_listed_and_does_not_fail(self):
+        folder = self.copy_of_the_model()
+        path = os.path.join(folder, "stages", "shape.yaml")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace("\nstage: shape\n", "\nstage: shape\npartial: true\n"))
+        p = self.run_check(folder)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(p.stdout.splitlines()[1:], ["Built and never run: shape/refine.", "Not modelled yet:",
+                                                     "  shape is modelled in part: its stage file says partial"])
 
     def copy_of_the_model(self):
         line = os.path.join(tempfile.mkdtemp(), "line")

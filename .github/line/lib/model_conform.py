@@ -17,7 +17,8 @@ This check reads the workflows and says where they do something else:
                an outcome publishes a fact, and then it may
   order        a job waits for the job that leaves what it reads. A job whose actor runs
                only when a check passed waits for the check's job and has a condition on
-               its result
+               its result. So does a job that reads what a session hands over on a signal:
+               it waits for the signal's job
   starts       a workflow starts on what its part starts on: the event, as the binding
                says GitHub shows it; a label, when the part takes a signal; another
                workflow, when the part starts on an advance
@@ -264,6 +265,19 @@ def conformance(model, workflows, line_dir):
                 if reader in job_of and by in job_of and job_of[by] != job_of[reader] \
                         and job_of[by] not in waits_for(jobs, job_of[reader]):
                     order.append(f"{name}: {job_of[reader]} reads {fact} and does not wait for {job_of[by]}")
+
+        # A job that reads what a session hands over waits for the signal's job, on its result
+        for assistant in assistants:
+            signal, fact = assistant.get("hands-over-on"), assistant.get("leaves")
+            taker = job_of_signal.get(signal)
+            for reader, reads in readers:
+                if fact in reads and reader in job_of and taker is not None and job_of[reader] != taker:
+                    mine = job_of[reader]
+                    said = f"{name}: {mine} reads {fact}, which is handed over on the signal {signal}"
+                    if taker not in waits_for(jobs, mine):
+                        order.append(f"{said}, and does not wait for {taker}")
+                    elif f"needs.{taker}.outputs.passed" not in str(jobs[mine].get("if", "")):
+                        order.append(f"{said}, and its job has no condition on needs.{taker}.outputs.passed")
 
         # An actor that runs only when a check passed waits for the check's job, on its result
         for actor in actors:

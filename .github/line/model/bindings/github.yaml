@@ -50,6 +50,9 @@ labels:
   stage: "stage:{stage}"
   stuck: stuck
   call: "called:{role}"
+  # A role whose call has a label of its own.
+  call-as:
+    owner: parked
   return: returned
   signal: "{signal}"
   mark: "{mark}"
@@ -90,3 +93,12 @@ parts:
       commit-check: commit-check
     signals:
       answered: commit-check
+
+  shape/draft:
+    workflow: line-shape-draft.yml
+    door: door
+    jobs:
+      spec-drafter: spec-drafter
+      completeness-check: completeness-check
+      reviewer: reviewer
+      draft-gate: draft-gate

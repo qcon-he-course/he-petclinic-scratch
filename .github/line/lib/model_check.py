@@ -16,10 +16,13 @@ Consistent means:
                is named and missing is a problem, unless its stage file says partial
   a part       starts on one thing, an advance from a stage the line names, an event
                or a signal of item.yaml; is entered at a stage the line names, by an
-               item that has fields of item.yaml and that a group of people.json filed
+               item that has fields and marks of item.yaml and that a group of
+               people.json filed
   people       a return goes to an actor of its part, with a round limit, or to a role.
-               A call names a role and the signal that resumes the item into an outcome
-               that advances; the role called is the role that may give the signal. A
+               A call names a role and the signal that resumes the item, one way: into
+               an outcome of its gate that advances, or at a part where an assistant
+               hands over on that signal and whose gate sends the item back. The role
+               called is the role that may give the signal. A
                role is the item's, the policy's, or a place in the policy picked by the
                item's type. Every signal has a rule that accepts it and a part that
                uses it. A mark is one item.yaml has
@@ -36,6 +39,8 @@ Consistent means:
                or left; one actor leaves a fact; a fact is left before it is read, by
                an actor of the same part or of an earlier one; no actor reads what it
                leaves, and no two wait for each other; nobody leaves the item
+  checks       an actor may run only when a check passed: the check is a job of its
+               part, and waiting for it counts as waiting
   gates        a gate's rule is in rules.yaml, and every rule there has a gate; the
                gate reads what its rule reads and has the outcomes its rule returns,
                and beside them only an outcome a call resumes into. An outcome that
@@ -206,7 +211,8 @@ def several(value):
 
 def circles(actors, leaver):
     """Groups of actors of one part that wait for each other: each reads what another of the group leaves."""
-    waits = {a["name"]: {leaver[f] for f in a.get("reads", []) if f in leaver and leaver[f] != a["name"]} for a in actors}
+    waits = {a["name"]: {leaver[f] for f in a.get("reads", []) if f in leaver and leaver[f] != a["name"]}
+             | {n for n in a.get("requires-passed", []) if n != a["name"]} for a in actors}
     out, done = [], set()
     for start in waits:
         path = [start]
@@ -266,6 +272,7 @@ def consistency(model):
 
     # Parts that run side by side: the parts a fork goes to, and the parts a join waits for
     known = {f"{n}/{p['part']}" for n, p in parts}
+    part_at = {f"{n}/{p['part']}": p for n, p in parts}
     groups = []
     for stage, part in parts:
         named = [several(part["starts-on"].get("advance-from"))]
@@ -327,6 +334,8 @@ def consistency(model):
             problems.append(f"{at}: is entered by an item that {group} filed, and people.json has no such group")
         problems += [f"{at}: is entered by an item that has {f}, and item.yaml has no such field"
                      for f in part["enters-when"].get("has", []) if f not in item["fields"]]
+        problems += [f"{at}: is entered by an item marked {m}, and item.yaml has no such mark"
+                     for m in part["enters-when"].get("marked", []) if m not in item["marks"]]
 
         # Actors
         problems += [f"{at}: two actors are named {n}" for n in twice([a["name"] for a in actors])]
@@ -335,6 +344,15 @@ def consistency(model):
             if "times" in actor:
                 found = times_problems(at, actor, policy)
                 problems += found or (variant_problems(at, actor, policy) if "variants" in actor and actor["kind"] == "agent" else [])
+            for need in actor.get("requires-passed", []):
+                other = next((a for a in actors if a["name"] == need), None)
+                if need == actor["name"]:
+                    problems.append(f"{at}: {need} runs only when it passed itself")
+                elif other is None:
+                    problems.append(f"{at}: {actor['name']} runs only when {need} passed, and the part has no such actor")
+                elif other["kind"] != "job":
+                    problems.append(f"{at}: {actor['name']} runs only when {need} passed, and {need} is "
+                                    f"{'a person' if other['kind'] == 'person' else 'an ' + other['kind']}; a check is a job")
             if actor["kind"] == "assistant":
                 who, signal = actor.get("for"), actor.get("hands-over-on")
                 if who is not None:
@@ -401,7 +419,8 @@ def consistency(model):
             if set(gate["reads"]) != set(rule["reads"]):
                 problems.append(f"{at}: {gate['name']} reads {listed(gate['reads'])}, "
                                 f"and its rule {gate['rule']} reads {listed(rule['reads'])}")
-            resumed = {o["resume"]["then"] for o in outcomes.values() if o["kind"] == "call" and "resume" in o}
+            resumed = {o["resume"]["then"] for o in outcomes.values()
+                       if o["kind"] == "call" and "then" in o.get("resume", {})}
             extra = [o for o in outcomes if o not in rule["returns"] and o not in resumed]
             if not set(rule["returns"]) <= set(outcomes):
                 problems.append(f"{at}: {gate['name']} has the outcomes {listed(outcomes)}, "
@@ -473,8 +492,27 @@ def consistency(model):
                         problems.append(f"{the} is resumed by the signal {signal}, and item.yaml has no such signal")
                     elif role is not None and item["signals"][signal]["by"] != role:
                         problems.append(f"{the} calls {role}, and the signal {signal} is given by {item['signals'][signal]['by']}")
-                    if outcomes.get(resume["then"], {}).get("kind") != "advance":
-                        problems.append(f"{the} resumes into {resume['then']}, which is not an outcome of this gate that advances")
+                    then, where = resume.get("then"), resume.get("at")
+                    target = part_at.get(where)
+                    if then is not None and where is not None:
+                        problems.append(f"{the} resumes into {then} and at {where}; a call resumes one way")
+                    elif then is None and where is None:
+                        problems.append(f"{the} is resumed by the signal {signal} and does not say where: "
+                                        "into an outcome of this gate, or at a part")
+                    elif then is not None:
+                        if outcomes.get(then, {}).get("kind") != "advance":
+                            problems.append(f"{the} resumes into {then}, which is not an outcome of this gate that advances")
+                    elif target is None:
+                        if "/" in where and where.split("/")[0] in stages:
+                            absent(where, f"{the} resumes at {where}")
+                        else:
+                            problems.append(f"{the} resumes at {where}, which is no part of a stage the model describes")
+                    elif not any(a["kind"] == "assistant" and a.get("hands-over-on") == signal for a in target["actors"]):
+                        problems.append(f"{the} resumes at {where}, where no assistant hands over on the signal {signal}")
+                    elif not any(o["kind"] == "advance" and at in ([o.get("to")] if isinstance(o.get("to"), str) else o.get("to") or [])
+                                 for o in target["gate"]["outcomes"].values()):
+                        problems.append(f"{the} resumes at {where}, and no outcome of {target['gate']['name']} "
+                                        f"advances the item to {at}")
             for effect in outcome.get("effects", []):
                 for key in ("mark", "unmark"):
                     if key in effect and effect[key] not in item["marks"]:

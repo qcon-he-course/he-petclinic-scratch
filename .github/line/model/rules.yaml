@@ -44,3 +44,14 @@ rules:
     returns: [accepted, refused]
     script: lib/shape_answered.py
     in-session: lib/session_check.py
+
+  draft-holds:
+    about: >-
+      Reviewed when the draft is complete, the reviewer has no finding and the
+      drafter has no question. Returned to the drafter for gaps and findings while
+      rounds remain. Parked, with the owner called, for a question or for findings
+      that stand after the last round. Stuck when the rounds are used up on gaps,
+      evidence is missing, or the branch moved after the commit check.
+    reads: [draft, completeness, draft-review]
+    returns: [reviewed, return, parked, stuck]
+    script: lib/draft_gate.py

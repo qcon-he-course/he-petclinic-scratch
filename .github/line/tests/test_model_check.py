@@ -21,7 +21,7 @@ import model_load  # noqa: E402
 
 MODEL = os.path.join(LINE, "model")
 GAPS = ["shape is modelled in part: its stage file says partial",
-        "shape/decide: the outcome accepted goes to shape/draft, a part that is not modelled yet"]
+        "shape/draft: the outcome reviewed goes to shape/refine, a part that is not modelled yet"]
 
 
 class Consistency(unittest.TestCase):
@@ -417,12 +417,13 @@ class Attended(unittest.TestCase):
         self.session["hands-over-on"] = "done"
         self.assertEqual(self.problems(), [
             "shape/decide: owner-session hands over on the signal done, and item.yaml has no such signal",
-            "item.yaml: no part uses the signal answered"])
+            "shape/draft: the outcome parked resumes at shape/decide, where no assistant hands over on the signal answered"])
 
     def test_the_person_an_assistant_acts_for_gives_its_signal(self):
         self.answered["by"] = "requester"
         self.assertEqual(self.problems(), [
-            "shape/decide: owner-session acts for owner, and the signal answered is given by requester"])
+            "shape/decide: owner-session acts for owner, and the signal answered is given by requester",
+            "shape/draft: the outcome parked calls owner, and the signal answered is given by requester"])
 
     def test_the_session_runs_the_rule_that_accepts_its_signal(self):
         del self.rule["in-session"]
@@ -446,7 +447,7 @@ class Attended(unittest.TestCase):
     def test_a_part_that_is_missing_from_a_whole_stage_is_a_problem(self):
         del self.shape["partial"]
         problems, gaps = model_check.consistency(self.model)
-        self.assertEqual(problems, ["shape/decide: the outcome accepted goes to shape/draft, and shape has no such part"])
+        self.assertEqual(problems, ["shape/draft: the outcome reviewed goes to shape/refine, and shape has no such part"])
         self.assertEqual(gaps, [])
 
     def test_a_start_from_a_part_still_to_come_is_a_gap(self):
@@ -454,6 +455,79 @@ class Attended(unittest.TestCase):
         problems, gaps = model_check.consistency(self.model)
         self.assertEqual(problems, [])
         self.assertIn("shape/decide: starts on an advance from shape/before, a part that is not modelled yet", gaps)
+
+
+class Drafted(unittest.TestCase):
+    """Shape's second part: an agent drafts, a check and a second agent judge the draft, and
+    the gate may call the owner, who answers in the session of the part before."""
+
+    def setUp(self):
+        model, problems = model_load.load_model(MODEL)
+        self.assertEqual(problems, [])
+        self.model = copy.deepcopy(model)
+        self.shape = self.model["stages"]["shape"]
+        self.decide, self.part = self.shape["parts"][:2]
+        self.drafter, self.check, self.reviewer = self.part["actors"]
+        self.parked = self.part["gate"]["outcomes"]["parked"]
+
+    def problems(self):
+        return model_check.consistency(self.model)[0]
+
+    # An actor that runs only when a check passed
+
+    def test_the_check_an_actor_waits_for_is_an_actor_of_its_part(self):
+        self.reviewer["requires-passed"] = ["spell-check"]
+        self.assertEqual(self.problems(), ["shape/draft: reviewer runs only when spell-check passed, and the part has no such actor"])
+
+    def test_the_check_an_actor_waits_for_is_a_job(self):
+        self.reviewer["requires-passed"] = ["spec-drafter"]
+        self.assertEqual(self.problems(), [
+            "shape/draft: reviewer runs only when spec-drafter passed, and spec-drafter is an agent; a check is a job"])
+
+    def test_an_actor_does_not_wait_for_its_own_check(self):
+        self.check["requires-passed"] = ["completeness-check"]
+        self.assertEqual(self.problems(), ["shape/draft: completeness-check runs only when it passed itself"])
+
+    def test_waiting_for_a_check_counts_as_waiting(self):
+        self.drafter["requires-passed"] = ["completeness-check"]
+        self.assertEqual(self.problems(), ["shape/draft: completeness-check and spec-drafter each wait for what the other leaves"])
+
+    # Who may enter
+
+    def test_an_item_enters_with_marks_the_item_has(self):
+        self.part["enters-when"]["marked"] = ["blessed"]
+        self.assertEqual(self.problems(), ["shape/draft: is entered by an item marked blessed, and item.yaml has no such mark"])
+
+    # A call that an earlier part's session answers
+
+    def test_a_call_resumes_one_way(self):
+        self.parked["resume"]["then"] = "reviewed"
+        self.assertEqual(self.problems(), [
+            "shape/draft: the outcome parked resumes into reviewed and at shape/decide; a call resumes one way"])
+        del self.parked["resume"]["then"], self.parked["resume"]["at"]
+        self.assertEqual(self.problems(), [
+            "shape/draft: the outcome parked is resumed by the signal answered and does not say where: "
+            "into an outcome of this gate, or at a part"])
+
+    def test_a_call_resumes_at_a_part_where_an_assistant_hands_over_on_the_signal(self):
+        self.parked["resume"]["at"] = "shape/draft"
+        self.assertEqual(self.problems(), [
+            "shape/draft: the outcome parked resumes at shape/draft, where no assistant hands over on the signal answered"])
+
+    def test_the_part_a_call_resumes_at_sends_the_item_back(self):
+        self.decide["gate"]["outcomes"]["accepted"]["to"] = "shape/refine"
+        self.assertEqual(self.problems(), [
+            "shape/draft: the outcome parked resumes at shape/decide, and no outcome of commit-check advances the item to shape/draft"])
+
+    def test_a_call_that_resumes_at_a_part_still_to_come_is_a_gap(self):
+        self.parked["resume"]["at"] = "shape/later"
+        problems, gaps = model_check.consistency(self.model)
+        self.assertEqual(problems, [])
+        self.assertIn("shape/draft: the outcome parked resumes at shape/later, a part that is not modelled yet", gaps)
+
+    def test_a_call_that_resumes_at_a_part_adds_no_outcome_to_its_gate(self):
+        self.assertNotIn("then", self.parked["resume"])
+        self.assertEqual(self.problems(), [])
 
 
 class RepeatedActors(unittest.TestCase):
@@ -684,7 +758,7 @@ class CommandLine(unittest.TestCase):
     def test_a_consistent_model_exits_0_and_says_what_is_not_modelled_yet(self):
         p = self.run_check(MODEL)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(p.stdout.splitlines(), ["The model is consistent: 3 stages, 6 actors, 7 facts, 4 rules.",
+        self.assertEqual(p.stdout.splitlines(), ["The model is consistent: 3 stages, 9 actors, 10 facts, 5 rules.",
                                                  "Not modelled yet:"] + ["  " + g for g in GAPS])
 
     def copy_of_the_model(self):

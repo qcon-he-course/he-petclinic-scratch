@@ -46,3 +46,5 @@ marks:
     about: The owner's decisions passed the commit check. A spec is drafted from them.
   admitted:
     about: The item has an owner.
+  draft-reviewed:
+    about: The draft spec is complete and reviewed, and waits for the owner.

@@ -42,3 +42,21 @@ facts:
       What the owner decided in the session: the decisions log, with the facts the
       decisions rest on and no question open, terms added to the glossary and,
       rarely, a decision record. On the item's branch.
+
+  draft:
+    about: >-
+      The draft spec: a proposal and each delta spec, whole, with a level and the
+      decisions behind every scenario. It also holds any question the drafter has
+      for the owner.
+    schema: shape/spec-drafter.schema.json
+
+  completeness:
+    about: >-
+      Whether the draft has the template's form, every decision is in a scenario
+      or listed as having none, and every pin a decision changes is named.
+
+  draft-review:
+    about: >-
+      The reviewer's findings on the draft, each against a decision or a pin, each
+      quoting the draft. Left only when the draft is complete.
+    schema: shape/spec-reviewer.schema.json

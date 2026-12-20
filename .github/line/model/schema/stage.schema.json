@@ -90,6 +90,12 @@
               },
               "filed-by": {
                 "type": "string"
+              },
+              "marked": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -282,14 +288,16 @@
                     "resume": {
                       "type": "object",
                       "required": [
-                        "signal",
-                        "then"
+                        "signal"
                       ],
                       "properties": {
                         "signal": {
                           "type": "string"
                         },
                         "then": {
+                          "type": "string"
+                        },
+                        "at": {
                           "type": "string"
                         }
                       }

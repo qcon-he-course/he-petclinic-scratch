@@ -136,6 +136,12 @@
         },
         "mark": {
           "type": "string"
+        },
+        "call-as": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     },

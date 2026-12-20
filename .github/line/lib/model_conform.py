@@ -15,12 +15,15 @@ This check reads the workflows and says where they do something else:
                holds a key. Every job says what it may do
   writes       a job's job writes nothing. A gate's job writes to the repository only if
                an outcome publishes a fact, and then it may
-  order        a job waits for the job that leaves what it reads
+  order        a job waits for the job that leaves what it reads. A job whose actor runs
+               only when a check passed waits for the check's job and has a condition on
+               its result
   starts       a workflow starts on what its part starts on: the event, as the binding
                says GitHub shows it; a label, when the part takes a signal; another
                workflow, when the part starts on an advance
   signals      a signal a part takes has a job, which holds no key and runs the script
-               of the rule that accepts the signal
+               of the rule that accepts the signal. A call that resumes at another part
+               is taken there
   sessions     an assistant runs in no workflow, so it has no job, and no other workflow
                starts its part: the workflow starts on the signal it hands over on. Its
                skill exists. The binding names what starts a session, and that script
@@ -31,7 +34,8 @@ This check reads the workflows and says where they do something else:
   runs         what the model says an agent runs is what the starter script does for its
                vendor, and the script holds the text that shows it
   states       a stage the item enters or advances to has a label, and so have "stuck",
-               a return to a person, each role that is called, each signal and each mark.
+               a return to a person, each role that is called, each signal and each mark,
+               set or required to enter. The binding may give a role's call its own label.
                A refused signal needs none: its own label is taken off again
   files        a fact's schema and a rule's scripts exist, and a gate's job runs the
                script of its rule
@@ -171,7 +175,8 @@ def conformance(model, workflows, line_dir):
                            for e in bound["jobs"] if e not in kinds]
         if session is None:
             bound_problems += [f"{B}: names no session starter, and {at} has the assistant {a['name']}" for a in assistants]
-        taken = [o["resume"]["signal"] for o in gate["outcomes"].values() if o["kind"] == "call" and "resume" in o]
+        taken = [o["resume"]["signal"] for o in gate["outcomes"].values()
+                 if o["kind"] == "call" and "resume" in o and "at" not in o["resume"]]
         taken += [a["hands-over-on"] for a in assistants if "hands-over-on" in a]
         taken = list(dict.fromkeys(taken + [s for s in [part["starts-on"].get("signal")] if s]))
         job_of_signal = {}
@@ -260,6 +265,17 @@ def conformance(model, workflows, line_dir):
                         and job_of[by] not in waits_for(jobs, job_of[reader]):
                     order.append(f"{name}: {job_of[reader]} reads {fact} and does not wait for {job_of[by]}")
 
+        # An actor that runs only when a check passed waits for the check's job, on its result
+        for actor in actors:
+            for need in actor.get("requires-passed", []):
+                if actor["name"] in job_of and need in job_of:
+                    mine, theirs = job_of[actor["name"]], job_of[need]
+                    said = f"{name}: {mine} runs only when {need} passed"
+                    if theirs not in waits_for(jobs, mine):
+                        order.append(f"{said}, and does not wait for it")
+                    elif f"needs.{theirs}.outputs.passed" not in str(jobs[mine].get("if", "")):
+                        order.append(f"{said}, and its job has no condition on needs.{theirs}.outputs.passed")
+
         # Agents: what is started, with what caps, and what it runs
         gaps += [f"{at}: {a['name']} runs a number of times, and no check reads that from a workflow yet"
                  for a in actors if "times" in a]
@@ -341,6 +357,10 @@ def conformance(model, workflows, line_dir):
         entered = part["enters-when"]["stage"]
         if label(entered) not in have:
             labels.append(f"policy.json: no label {label(entered)}, and {at} is entered at {entered}")
+        for mark in part["enters-when"].get("marked", []):
+            if labelled["mark"].replace("{mark}", mark) not in have:
+                labels.append(f"policy.json: no label {labelled['mark'].replace('{mark}', mark)}, "
+                              f"and {at} is entered by an item marked {mark}")
         for outcome in gate["outcomes"].values():
             to = outcome.get("to")
             for ref in to if isinstance(to, list) else [to] if to else []:
@@ -354,7 +374,7 @@ def conformance(model, workflows, line_dir):
                 labels.append(f"policy.json: no label {labelled['return']}, and {at} returns the item to a person")
             if outcome["kind"] == "call" and "role" in outcome:
                 for role in roles_of(outcome["role"], policy):
-                    called = labelled["call"].replace("{role}", role)
+                    called = (labelled.get("call-as") or {}).get(role) or labelled["call"].replace("{role}", role)
                     if called not in have:
                         labels.append(f"policy.json: no label {called}, and {at} calls {role}")
             for effect in outcome.get("effects", []):

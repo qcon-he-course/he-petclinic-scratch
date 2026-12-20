@@ -24,7 +24,8 @@ WORKFLOWS = os.path.join(os.path.dirname(LINE), "workflows")
 W = "line-understand.yml"
 I = "line-intake.yml"
 S = "line-shape.yml"
-GAPS = [f"{name} is bound to nothing in the model yet" for name in ("line-shape-draft.yml", "line-shape-ready.yml")]
+D = "line-shape-draft.yml"
+GAPS = ["line-shape-ready.yml is bound to nothing in the model yet"]
 
 
 class Conformance(unittest.TestCase):
@@ -225,6 +226,7 @@ class Conformance(unittest.TestCase):
     def test_the_binding_has_the_vendor_of_every_agent(self):
         del self.binding["vendors"]["claude"]
         self.assertEqual(self.problems(), ["bindings/github.yaml: no vendor claude, and intake/main has the claude agent intake-agent",
+                                           "bindings/github.yaml: no vendor claude, and shape/draft has the claude agent spec-drafter",
                                            "bindings/github.yaml: no vendor claude, and understand/main has the claude agent pin-agent"])
 
     # What the conformance checks do not read yet
@@ -314,6 +316,7 @@ class Conformance(unittest.TestCase):
     def test_a_stage_the_item_enters_or_advances_to_has_a_label(self):
         del self.model["policy"]["labels"]["stage:shape"]
         self.assertEqual(self.problems(), ["policy.json: no label stage:shape, and shape/decide is entered at shape",
+                                           "policy.json: no label stage:shape, and shape/draft is entered at shape",
                                            "policy.json: no label stage:shape, and understand/main advances the item to shape"])
         self.setUp()
         del self.model["policy"]["labels"]["stage:understand"]
@@ -323,6 +326,7 @@ class Conformance(unittest.TestCase):
     def test_a_stuck_item_has_a_label(self):
         del self.model["policy"]["labels"]["stuck"]
         self.assertEqual(self.problems(), ["policy.json: no label stuck, and intake/main has an outcome of the kind stuck",
+                                           "policy.json: no label stuck, and shape/draft has an outcome of the kind stuck",
                                            "policy.json: no label stuck, and understand/main has an outcome of the kind stuck"])
 
     def test_a_facts_schema_is_a_file_of_the_line(self):
@@ -390,12 +394,45 @@ class Conformance(unittest.TestCase):
         del self.labels["answered"]
         self.assertEqual(self.problems(), [
             "policy.json: no label answered, and shape/decide marks the item answered",
-            "policy.json: no label answered, and shape/decide takes the signal answered"])
+            "policy.json: no label answered, and shape/decide takes the signal answered",
+            "policy.json: no label answered, and shape/draft is entered by an item marked answered"])
 
     def test_a_refused_signal_needs_no_label(self):
         """The signal's label is taken off again. Only a return to a person by a gate's own rule shows as a label."""
         del self.labels["returned"]
         self.assertEqual(self.problems(), ["policy.json: no label returned, and intake/main returns the item to a person"])
+
+
+    # Shape's second part: a check an agent waits for, and a call answered in another part
+
+    def test_an_actor_that_waits_for_a_check_waits_for_its_job(self):
+        self.workflows[D]["jobs"]["reviewer"]["needs"] = "spec-drafter"
+        self.assertEqual(self.problems(), [f"{D}: reviewer runs only when completeness-check passed, and does not wait for it"])
+
+    def test_an_actor_that_waits_for_a_check_runs_on_its_result(self):
+        del self.workflows[D]["jobs"]["reviewer"]["if"]
+        self.assertEqual(self.problems(), [
+            f"{D}: reviewer runs only when completeness-check passed, and its job has no condition on "
+            "needs.completeness-check.outputs.passed"])
+
+    def test_a_call_answered_in_another_part_needs_no_job_and_no_label_trigger_here(self):
+        self.assertNotIn("issues", self.workflows[D][True])
+        self.assertNotIn("signals", self.binding["parts"]["shape/draft"])
+        self.assertEqual(self.problems(), [])
+
+    def test_a_role_may_have_a_label_of_its_own_when_it_is_called(self):
+        del self.labels["parked"]
+        self.assertEqual(self.problems(), ["policy.json: no label parked, and shape/draft calls owner"])
+        self.setUp()
+        del self.binding["labels"]["call-as"]
+        self.assertEqual(self.problems(), ["policy.json: no label called:owner, and shape/draft calls owner"])
+
+    def test_a_mark_an_item_enters_with_has_a_label(self):
+        self.model["stages"]["shape"]["parts"][1]["enters-when"]["marked"] = ["admitted"]
+        del self.labels["admitted"]
+        self.assertEqual(self.problems(), [
+            "policy.json: no label admitted, and intake/main marks the item admitted",
+            "policy.json: no label admitted, and shape/draft is entered by an item marked admitted"])
 
 
 class ReadWorkflows(unittest.TestCase):
@@ -434,8 +471,8 @@ class CommandLine(unittest.TestCase):
         p = self.run_check(MODEL, "--against", WORKFLOWS)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         lines = p.stdout.splitlines()
-        self.assertEqual(lines[:2], ["The model is consistent: 3 stages, 6 actors, 7 facts, 4 rules.",
-                                     "The workflows conform: 3 parts bound to 3 workflows, 11 jobs."])
+        self.assertEqual(lines[:2], ["The model is consistent: 3 stages, 9 actors, 10 facts, 5 rules.",
+                                     "The workflows conform: 4 parts bound to 4 workflows, 16 jobs."])
         self.assertEqual(lines[-len(GAPS):], ["  " + g for g in GAPS])
 
     def test_a_workflow_that_departs_from_the_model_exits_1_and_names_it(self):
@@ -450,7 +487,7 @@ class CommandLine(unittest.TestCase):
             f.write(text.replace('AGENT_MAX_TURNS: "80"', 'AGENT_MAX_TURNS: "200"'))
         p = self.run_check(MODEL, "--against", folder)
         self.assertEqual((p.returncode, p.stdout.splitlines()),
-                         (1, ["The model is consistent: 3 stages, 6 actors, 7 facts, 4 rules.",
+                         (1, ["The model is consistent: 3 stages, 9 actors, 10 facts, 5 rules.",
                               f"{W}: pin-agent is capped at 200 turns, and the model says 80"]))
 
     def test_against_needs_a_folder(self):

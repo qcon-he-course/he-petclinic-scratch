@@ -118,6 +118,40 @@ When `lib/check.py` refuses what an agent returned, `lib/agent.sh` hands the res
 - At Shape, part three: everything on GitHub, and the session. The check and the gate ran here against item 12's real branch.
 - An agent's second try, on GitHub. A test runs it here with a stand-in for the agent's command.
 
+## The line described as data
+
+`model/` describes the three stages above as plain data, and `lib/model_check.py` checks that description against the workflows and scripts that run them. Nothing reads the description to run the line: the workflows do that. It is the first step toward a line that is built from its description.
+
+    python3 -B .github/line/lib/model_check.py .github/line/model --against .github/workflows
+
+It prints each disagreement on a line and exits 1 if there is one. Today it prints:
+
+    The model is consistent: 3 stages, 11 actors, 12 facts, 7 rules.
+    The workflows conform: 5 parts bound to 5 workflows, 19 jobs.
+    Built and never run: shape/refine.
+
+| File in `model/` | What it holds |
+|---|---|
+| `line.yaml` | The stages in order. Design to Integrate are named and marked proposed |
+| `stages/*.yaml` | One file a stage. Each part says what starts it, who may enter, its actors (a person, an assistant, an agent or a job), and its gate: a rule and the outcomes it may have (advance, return, call, stuck) with their effects |
+| `item.yaml` | The item's fields, roles, events, signals and marks |
+| `facts.yaml` | What actors leave for each other and for the gate |
+| `rules.yaml` | Each rule: what it reads, what it returns, and the script that decides |
+| `bindings/github.yaml` | Everything that is true only of GitHub: the workflow of each part, the job of each actor and gate, the secret and the starter flags of each vendor, the triggers and the labels |
+| `schema/` | A JSON Schema for each kind of file |
+
+Three things are checked, each by tests that break one thing and expect it to be named:
+
+- The model against itself (`lib/model_check.py`): names resolve, a fact is left before it is read, a gate has the outcomes its rule returns, an agent holds one key and writes nothing, an owner is assigned only when a person gave a signal.
+- The workflows against the model (`lib/model_conform.py`): every job is bound, an agent's job has one secret and read-only permissions, no other job has a secret, jobs wait in the order of the facts, caps and prompts agree, every state has a label.
+- Each rule's script against its rule (`tests/test_model_rules.py`): the line's tests are run once more, and what each script prints, the labels it sets and whether it assigns an owner are compared with the stage file and the binding.
+
+To change the line, change the workflow or the script and the stage file with it. The command says where the two disagree.
+
+The model files are YAML with restrictions: no anchors, aliases or merge keys, no duplicate keys, and only what JSON can hold. The checks need PyYAML. The line's other scripts use the standard library only. The whole suite takes about a minute, because the third check runs the line's tests a second time.
+
+What the model cannot say yet, among others: a stage run again by hand, what an agent is given on a later round, a person overruling a gate, and where a fact lives on the item. A stage's entry and exit are derived from its parts and are not declared.
+
 ## Tests
 
     python3 -B -m unittest discover -s .github/line/tests -v

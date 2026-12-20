@@ -25,8 +25,8 @@ Consistent means:
                hands over on that signal and whose gate sends the item back. The role
                called is the role that may give the signal. A
                role is the item's, the policy's, or a place in the policy picked by the
-               item's type. Every signal has a rule that accepts it and a part that
-               uses it. A mark is one item.yaml has
+               item's type. Every signal has a rule that accepts it, which returns
+               accepted and refused, and a part that uses it. A mark is one item.yaml has
   side by side an advance may fork to several parts, and a part may join several: a
                fork and its join name two or more parts of their own stage, each once.
                Parts side by side publish different facts, and none reads what another
@@ -564,6 +564,9 @@ def consistency(model):
         used_rules.add(signal["check"])
         if signal["check"] not in rules:
             problems.append(f"item.yaml: the signal {name} is accepted by the rule {signal['check']}, and rules.yaml has no such rule")
+        elif sorted(rules[signal["check"]]["returns"]) != ["accepted", "refused"]:
+            problems.append(f"item.yaml: the signal {name} is accepted by the rule {signal['check']}, which returns "
+                            f"{listed(rules[signal['check']]['returns'])}; a rule that accepts a signal returns accepted and refused")
         if name not in used_signals:
             problems.append(f"item.yaml: no part uses the signal {name}")
 

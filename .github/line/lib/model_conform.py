@@ -4,6 +4,8 @@ No model, no key, no network. lib/model_check.py runs it when given --against.
 
   read_workflows(folder)                   -> ({file name: workflow}, problems)
   conformance(model, workflows, line_dir)  -> (problems, gaps)
+  effects_expected(model, rule, outcome)   -> what the outcome does to the item's labels and owner
+  effects_problems(model, rule, outcome, effects) -> where the effects a script wrote depart from that
 
 The model says who acts and what each actor holds, runs and writes. The binding,
 bindings/github.yaml, says which workflow runs each part and which job is each actor.
@@ -106,6 +108,93 @@ def number(text):
         return float(text)
     except (TypeError, ValueError):
         return None
+
+
+def effects_expected(model, rule, outcome):
+    """What an outcome of a rule does to the item's labels and its owner, from the stage file and
+    the binding: {"add", "one-of", "remove", "assign"}. None when the model has no such outcome.
+
+    An advance to another stage swaps the stage label. Stuck, a call and a return to a person by a
+    gate's rule each add their label; a call whose role depends on the item's type adds one of
+    several. A return to the person who handed over takes their signal's label off. A mark adds its
+    label, unless it is the label of the signal the part just took, and an unmark removes it. A
+    rule that accepts a signal and is no gate's rule does, when it accepts, what the outcome the
+    signal resumes into does, and otherwise nothing; when it refuses, the signal's label goes."""
+    binding, stages, policy = model["bindings"]["github"], model["stages"], model["policy"]
+    labelled, call_as = binding["labels"], binding["labels"].get("call-as") or {}
+    of = lambda kind, name: labelled[kind].replace("{%s}" % kind, name)  # noqa: E731
+
+    def of_outcome(stage, part, name):
+        o = part["gate"]["outcomes"].get(name)
+        if o is None:
+            return None
+        handed = {a["for"]: a["hands-over-on"] for a in part["actors"]
+                  if a["kind"] == "assistant" and "for" in a and "hands-over-on" in a}
+        taken = {of("signal", s) for s in list(handed.values()) + [part["starts-on"].get("signal")] if s}
+        add, one_of, remove, to = [], [], [], o.get("to")
+        if o["kind"] == "advance":
+            targets = {ref.split("/")[0] for ref in (to if isinstance(to, list) else [to] if to else [])} - {stage}
+            add += [of("stage", t) for t in targets]
+            remove += [of("stage", stage)] if targets else []
+        elif o["kind"] == "stuck":
+            add.append(labelled["stuck"])
+        elif o["kind"] == "call":
+            labels = [call_as.get(r) or labelled["call"].replace("{role}", r) for r in roles_of(o.get("role", ""), policy)]
+            add, one_of = (labels, []) if len(labels) == 1 else ([], labels)
+        elif o["kind"] == "return" and isinstance(to, str) and to not in {a["name"] for a in part["actors"]}:
+            if to in handed:
+                remove.append(of("signal", handed[to]))
+            else:
+                add.append(labelled["return"])
+        for effect in o.get("effects", []):
+            if "mark" in effect and of("mark", effect["mark"]) not in taken:
+                add.append(of("mark", effect["mark"]))
+            if "unmark" in effect:
+                remove.append(of("mark", effect["unmark"]))
+        return {"add": sorted(add), "one-of": sorted(one_of), "remove": sorted(remove),
+                "assign": any(e.get("assign-owner") for e in o.get("effects", []))}
+
+    parts = [(n, p) for n, s in stages.items() for p in s["parts"]]
+    for stage, part in parts:
+        if part["gate"]["rule"] == rule:
+            return of_outcome(stage, part, outcome)
+    signals = [n for n, s in model["item"]["signals"].items() if s["check"] == rule]
+    if not signals or outcome not in ("accepted", "refused"):
+        return None
+    if outcome == "refused":
+        return {"add": [], "one-of": [], "remove": [of("signal", signals[0])], "assign": False}
+    for stage, part in parts:
+        for o in part["gate"]["outcomes"].values():
+            resume = o.get("resume", {})
+            if o["kind"] == "call" and resume.get("signal") in signals and "then" in resume:
+                return of_outcome(stage, part, resume["then"])
+    return {"add": [], "one-of": [], "remove": [], "assign": False}
+
+
+def effects_problems(model, rule, outcome, effects):
+    """Where the effects a rule's script wrote for an outcome depart from what the model expects.
+
+    The labels added are exactly the expected ones. The script may remove more labels than the
+    model says, since it clears states the item may have been in, and it removes the ones the
+    model names. It assigns an owner when, and only when, the outcome has assign-owner."""
+    want = effects_expected(model, rule, outcome)
+    if want is None:
+        return [f"the model has no outcome {outcome} of the rule {rule}"]
+    out, said, add = [], f"the outcome {outcome}", list(effects.get("add", []))
+    strange = [l for l in add if l not in want["add"] and l not in want["one-of"]]
+    picked = [l for l in add if l in want["one-of"]]
+    wanted = " and ".join(([listed(want["add"])] if want["add"] else [])
+                          + (["one of " + listed(want["one-of"])] if want["one-of"] else [])) or "nothing"
+    if strange or sorted(set(add) - set(picked)) != want["add"] or len(picked) != (1 if want["one-of"] else 0):
+        out.append(f"{said} adds {listed(strange or add)}, and the model says it adds {wanted}")
+    missing = [l for l in want["remove"] if l not in effects.get("remove", [])]
+    if missing:
+        out.append(f"{said} does not remove {listed(missing)}, and the model says it does")
+    if effects.get("assign") and not want["assign"]:
+        out.append(f"{said} assigns an owner, and the model's outcome has no assign-owner")
+    if not effects.get("assign") and want["assign"]:
+        out.append(f"{said} assigns no owner, and the model's outcome has assign-owner")
+    return out
 
 
 def conformance(model, workflows, line_dir):
